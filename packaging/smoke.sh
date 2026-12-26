@@ -7,7 +7,8 @@ gui=cachy-pulse-gui tui=cachy-pulse
 case $1 in
 deb) apt-get update -qq; apt-get install -qqy --no-install-recommends ./dist/*.deb >/dev/null ;;
 rpm) if command -v dnf >/dev/null; then dnf install -qy --setopt=install_weak_deps=False ./dist/*.rpm
-     else zypper -nq --no-gpg-checks install --no-recommends --allow-unsigned-rpm ./dist/*.rpm; fi ;;
+     else for try in 1 2 3 4; do zypper -nq refresh && break; sleep 20; done # Its mirrors are often mid-update
+       zypper -nq --no-gpg-checks install --no-recommends --allow-unsigned-rpm ./dist/*.rpm; fi ;;
 arch) pacman -Syu --noconfirm >/dev/null; pacman -U --noconfirm ./dist/*.pkg.tar.zst >/dev/null ;;
 appimage) # Only what every desktop has: the AppImage must bring the rest.
     if command -v apt-get >/dev/null; then apt-get update -qq; apt-get install -qqy --no-install-recommends libgl1 libegl1 libfontconfig1 libx11-6 libxcb1 libharfbuzz0b >/dev/null
