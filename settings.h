@@ -38,10 +38,6 @@ public:
 		tabs->addTab(general, "General");
 		tabs->addTab(plugins, "Plugins");
 		outer->addWidget(tabs);
-		connect(tabs, &QTabWidget::currentChanged, this, [this](int i) {
-			if (i == 1)
-				plugins->look();
-		});
 		auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 		outer->addWidget(buttons);
@@ -54,8 +50,6 @@ public:
 	void openAt(int tab) {
 		tabs->setCurrentIndex(tab);
 		plugins->refresh();
-		if (tab == 1)
-			plugins->look();
 		show();
 		raise();
 		activateWindow();

@@ -182,7 +182,13 @@ int main(int argc, char** argv) {
 			std::puts(p.describe().toUtf8().constData());
 			app.quit();
 		});
-		p.look();
+		// "off": as without consent
+		const QString mode = qEnvironmentVariable("PULSE_TEST_ONLINE", "on");
+		p.allow(false);
+		if (mode != "off")
+			p.allow(true);
+		if (mode == "off")
+			p.check();
 		wait.start(50);
 		return app.exec();
 	}

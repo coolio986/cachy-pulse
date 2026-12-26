@@ -87,7 +87,8 @@ PCs that you added with a key of your own keep working. That key usually allows 
 
 Extras for particular hardware are published on their own, at [cachy-pulse-plugins](https://github.com/coolio986/cachy-pulse-plugins). **Settings** at the bottom left, then **Plugins**, lists them and installs, updates, sets up and removes them. Cachy Pulse runs the same without any.
 
-- The list is fetched from GitHub when you open that page, never by itself. Downloads use HTTPS and are checked against the checksum in the list.
+- Getting plugins from GitHub is off until you switch on **Get plugins from GitHub** there. After that, only **Check now** and **Install** contact it. The last list is kept, with its date.
+- Downloads use HTTPS, and a plugin is installed only if its SHA-256 checksum matches the list. The page shows the confirmed checksum.
 - A plugin runs as part of Cachy Pulse with your rights. It is installed for your user only, in `~/.local/share/cachy-pulse/plugins`. One that needs a driver or service asks for an administrator password in a separate step.
 - One plugin file works with every package of Cachy Pulse, the AppImage included. A plugin made for another version is skipped.
 - Most plugins show green, yellow and red lights beside their name and a red mark on the tab of a PC in trouble. A light that turns red also raises a notification, if those are on.

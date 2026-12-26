@@ -29,11 +29,11 @@ def info(version="1.0", api=3, id="sample"):
     return json.dumps({"id": id, "title": "Sample", "summary": "", "version": version, "api": api}).encode()
 
 
-def install(file, sha=None, version="1.0", api=3, url=None):
+def install(file, sha=None, version="1.0", api=3, url=None, online="on"):
     sha = sha or hashlib.sha256(file.read_bytes()).hexdigest()
     (tmp / "index.json").write_text(json.dumps({"plugins": [{"id": "sample", "title": "Sample", "summary": "", "version": version,
                                                              "api": api, "sha256": sha, "url": url or file.as_uri()}]}))
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", CACHY_PULSE_PLUGINS=str(root), PULSE_TEST_INSTALL="sample",
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", CACHY_PULSE_PLUGINS=str(root), PULSE_TEST_INSTALL="sample", PULSE_TEST_ONLINE=online,
                PULSE_TEST_CATALOG=(tmp / "index.json").as_uri())
     return subprocess.run([here / "gui-test"], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
 
@@ -56,7 +56,10 @@ for name, files in {"other": {"other/plugin.so": one, "other/plugin.json": info(
     assert "Restart to load it" not in out and not (root / "sample").exists(), (name, out)
 assert not (tmp / "escaped").exists() and not (root / "escaped").exists()
 
-assert "Restart to load it" in install(good)
+out = install(good, online="off")  # Without consent, nothing is fetched.
+assert "does not contact GitHub" in out and "sample" not in out and not (root / "sample").exists(), out
+out = install(good)
+assert "Restart to load it" in out and "Checksum confirmed. SHA-256: " + hashlib.sha256(good.read_bytes()).hexdigest() in out, out
 assert loaded() == ["sample"]
 two = archive("two.tar.gz", {"sample/plugin.so": library("2.0"), "sample/plugin.json": info("2.0")})
 install(two, sha="0" * 64, version="2.0")

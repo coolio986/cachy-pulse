@@ -22,10 +22,11 @@ class Plugins : public QWidget {
 	QNetworkAccessManager net;
 	QVBoxLayout* list = new QVBoxLayout;
 	QLabel* source = label("", "dim");
-	QPushButton *again = new QPushButton("Check again"), *file = new QPushButton("Install from file"), *restart = new QPushButton("Restart Cachy Pulse");
+	QPushButton *again = new QPushButton("Check now"), *file = new QPushButton("Install from file"), *restart = new QPushButton("Restart Cachy Pulse");
 	QProcess* job = nullptr;
 	QString working; // Plugin that a download or job is for
-	bool asked = false;
+	QSettings settings;
+	QCheckBox* online = new QCheckBox("Get plugins from GitHub");
 
 	static QString folder(const QString& id) {
 		return pluginRoot() + "/" + id;
@@ -54,7 +55,27 @@ class Plugins : public QWidget {
 			done(reply->error() ? QByteArray() : reply->readAll(), reply->error() ? reply->errorString() : QString());
 		});
 	}
-	void parse(const QByteArray& json) {
+	QString listFile() const {
+		return QFileInfo(settings.fileName()).path() + "/plugin-list.json";
+	}
+	static bool newer(const Item& i) {
+		const QJsonObject info = pluginInfo(folder(i.id));
+		return !info.isEmpty() && !i.url.isEmpty() && QVersionNumber::fromString(i.version) > QVersionNumber::fromString(info["version"].toString());
+	}
+	// Drops everything that came from a list.
+	void forget() {
+		for (auto it = items.begin(); it != items.end();) {
+			Item& i = it->second;
+			i.url.clear();
+			i.sha256.clear();
+			i.version.clear();
+			if (QFile::exists(folder(it->first)) || !i.note.isEmpty())
+				++it;
+			else
+				it = items.erase(it);
+		}
+	}
+	bool parse(const QByteArray& json) {
 		for (const QJsonValue& v : QJsonDocument::fromJson(json).object()["plugins"].toArray()) {
 			const QString id = v["id"].toString(), url = v["url"].toString(), sum = v["sha256"].toString();
 			static const QRegularExpression hash("^[0-9a-f]{64}$");
@@ -76,6 +97,7 @@ class Plugins : public QWidget {
 			i.url = url;
 			i.sha256 = sum;
 		}
+		return !items.empty();
 	}
 	void installed() {
 		const QDir root(pluginRoot());
@@ -126,8 +148,8 @@ class Plugins : public QWidget {
 			connect(i.get, &QPushButton::clicked, this, [this, key] {
 				const Item& i = items[key];
 				if (QMessageBox::question(this, "Install a plugin",
-				                          QString("Install %1 %2?\n\nA plugin runs as part of Cachy Pulse with your rights. This one comes from\n%3\nand is checked against its published checksum.")
-				                              .arg(i.title, i.version, i.url),
+				                          QString("Install %1 %2?\n\nA plugin runs as part of Cachy Pulse with your rights. This one comes from\n%3\nand is installed only if its SHA-256 checksum is\n%4")
+				                              .arg(i.title, i.version, i.url, i.sha256),
 				                          QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
 					download(key);
 			});
@@ -175,7 +197,7 @@ class Plugins : public QWidget {
 		}
 		return {};
 	}
-	void place(const QByteArray& archive, QString id) {
+	void place(const QByteArray& archive, QString id, const QString& proof = "Installed from a file. No checksum to compare with.") {
 		const QString wrong = unpack(archive, id);
 		if (id.isEmpty()) {
 			working.clear();
@@ -184,7 +206,7 @@ class Plugins : public QWidget {
 		}
 		if (wrong.isEmpty())
 			items[id].stale = true;
-		finish(id, wrong);
+		finish(id, wrong.isEmpty() ? proof : wrong);
 	}
 	// Runs the plugin's install.sh as root, for parts that belong to the system.
 	void system(const QString& id, bool removing) {
@@ -251,7 +273,16 @@ public:
 		outer->setSpacing(12);
 		source->setWordWrap(true);
 		source->setTextFormat(Qt::PlainText);
+		online->setChecked(settings.value("plugins/online", false).toBool());
+		online->setToolTip("The list and the plugins come from " PULSE_PLUGIN_SOURCE);
+		outer->addWidget(online);
 		outer->addWidget(source);
+		connect(online, &QCheckBox::toggled, this, [this](bool on) {
+			settings.setValue("plugins/online", on);
+			look();
+			if (on)
+				check();
+		});
 		auto area = new QScrollArea;
 		auto inside = new QWidget;
 		auto column = new QVBoxLayout(inside);
@@ -269,7 +300,7 @@ public:
 		row->addStretch();
 		row->addWidget(restart);
 		outer->addLayout(row);
-		connect(again, &QPushButton::clicked, this, [this] { look(true); });
+		connect(again, &QPushButton::clicked, this, [this] { check(); });
 		connect(restart, &QPushButton::clicked, this, [this] {
 			if (relaunch)
 				relaunch();
@@ -283,42 +314,76 @@ public:
 			if (f.open(QIODevice::ReadOnly))
 				place(f.readAll(), {});
 		});
-		rebuild();
+		look();
 	}
 	~Plugins() {
 		if (job)
 			job->disconnect(); // A running setup is left to finish.
 	}
-	// Asks for the list the first time the page is opened, never by itself.
-	void look(bool anew = false) {
-		if ((asked && !anew) || !working.isEmpty())
+	// Nothing goes to GitHub before the user has allowed it here.
+	bool allowed() const {
+		return online->isChecked();
+	}
+	void allow(bool on) {
+		online->setChecked(on);
+	}
+	// Shows the list of the last check. Opening the page asks nobody.
+	void look() {
+		forget();
+		if (allowed()) {
+			QFile kept(listFile());
+			const QDateTime at = settings.value("plugins/checked").toDateTime();
+			if (at.isValid() && kept.open(QIODevice::ReadOnly) && parse(kept.read(1 << 20)))
+				source->setText("List from GitHub, " + QLocale().toString(at.toLocalTime(), QLocale::ShortFormat) + ". Check now gets the current one.");
+			else
+				source->setText("No list yet. Check now gets it from GitHub.");
+		} else
+			source->setText("Off: Cachy Pulse does not contact GitHub. Installed plugins work as usual, and you can install one from a file.");
+		rebuild();
+	}
+	void check() {
+		if (!allowed() || busy())
 			return;
-		asked = true;
 		source->setText("Getting the list from GitHub…");
+		refresh();
 		QString from = PULSE_PLUGIN_SOURCE "latest/download/index.json";
 #ifdef PULSE_TEST
 		from = qEnvironmentVariable("PULSE_TEST_CATALOG", "file:///nonexistent");
 #endif
-		fetch(QUrl(from), 1 << 20, [this](const QByteArray& json, const QString& wrong) {
-			if (wrong.isEmpty())
+		fetch(QUrl(from), 1 << 20, [this](const QByteArray& json, QString wrong) {
+			if (!allowed()) // Switched off meanwhile
+				return look();
+			if (wrong.isEmpty() && !QJsonDocument::fromJson(json).object()["plugins"].isArray())
+				wrong = "the answer is not a list of plugins";
+			if (wrong.isEmpty()) {
+				QSaveFile keep(listFile());
+				if (keep.open(QIODevice::WriteOnly) && keep.write(json) == json.size() && keep.commit())
+					settings.setValue("plugins/checked", QDateTime::currentDateTimeUtc());
+				forget();
 				parse(json);
-			source->setText(wrong.isEmpty() ? "Plugins are published separately, at github.com/coolio986/cachy-pulse-plugins."
-			                                : "The list could not be fetched, so only installed plugins are shown: " + wrong);
-			rebuild();
+				int updates = 0;
+				for (const auto& [id, i] : items)
+					updates += newer(i);
+				source->setText(QString("Checked just now. ") + (updates ? QString("%1 update%2 available.").arg(updates).arg(updates == 1 ? "" : "s") : QString("Your plugins are up to date.")));
+				return rebuild();
+			}
+			look();
+			source->setText("The list could not be fetched: " + wrong + ". " + source->text());
 		});
 	}
 	void download(const QString& id) {
-		if (!working.isEmpty() || !items.count(id) || items[id].url.isEmpty())
+		if (!allowed() || !working.isEmpty() || !items.count(id) || items[id].url.isEmpty())
 			return;
 		working = id;
 		items[id].note = "Downloading…";
 		refresh();
-		fetch(QUrl(items[id].url), 64 << 20, [this, id](const QByteArray& archive, const QString& wrong) {
+		fetch(QUrl(items[id].url), 64 << 20, [this, id, wanted = items[id].sha256](const QByteArray& archive, const QString& wrong) {
 			if (!wrong.isEmpty())
 				return finish(id, "The download failed: " + wrong);
-			if (QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex() != items[id].sha256.toLatin1())
-				return finish(id, "The download does not match its checksum, so it was not installed.");
-			place(archive, id);
+			const QString sum = QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex();
+			if (sum != wanted)
+				return finish(id, "The download does not match its checksum, so it was not installed.\nExpected " + wanted + "\nReceived " + sum);
+			place(archive, id, "Checksum confirmed. SHA-256: " + sum);
 		});
 	}
 	void refresh() {
@@ -327,7 +392,7 @@ public:
 			const QJsonObject info = pluginInfo(folder(id));
 			const QString have = info["version"].toString();
 			const bool here = !info.isEmpty() && QFile::exists(pluginFile(folder(id), info)), usable = i.active && here && !i.stale;
-			const bool newer = here && !i.url.isEmpty() && QVersionNumber::fromString(i.version) > QVersionNumber::fromString(have);
+			const bool update = here && newer(i);
 			const QString problem = usable && i.loaded ? i.loaded->problem() : QString();
 			const bool fine = usable && problem.isEmpty();
 			stale |= here && (i.stale || !i.active);
@@ -338,8 +403,8 @@ public:
 			i.output->setText(!i.note.isEmpty() && (i.note != "Setup finished." || fine) ? i.note : problem);
 			i.output->setVisible(!i.output->text().isEmpty());
 			i.output->setStyleSheet(i.note.contains(" failed") ? "color:" + ui::hex(ui::warning) : QString());
-			i.get->setText(newer ? "Update to " + i.version : "Install");
-			i.get->setVisible(!i.url.isEmpty() && (!here || newer));
+			i.get->setText(update ? "Update to " + i.version : "Install");
+			i.get->setVisible(!i.url.isEmpty() && (!here || update));
 			i.setup->setText(usable && i.loaded && i.loaded->available() ? "Set up again" : "Set up");
 			i.setup->setVisible(usable && !problem.isEmpty() && QFile::exists(folder(id) + "/install.sh"));
 			i.remove->setVisible(here);
@@ -349,6 +414,8 @@ public:
 		restart->setVisible(stale);
 		for (QPushButton* b : {again, file, restart})
 			b->setEnabled(working.isEmpty());
+		again->setVisible(allowed());
+		again->setEnabled(!busy());
 	}
 	bool busy() const {
 		return !working.isEmpty() || source->text().startsWith("Getting");
