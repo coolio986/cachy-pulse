@@ -85,13 +85,14 @@ PCs that you added with a key of your own keep working. That key usually allows 
 
 ### Plugins
 
-**Settings** at the bottom left opens the program's own options and its **Plugins**. The list there shows the optional extras, their state, and buttons to set them up or remove them. They come with every package but do nothing until you set them up. A PC without the right hardware or driver runs Cachy Pulse as usual.
+Extras for particular hardware are published on their own, at [cachy-pulse-plugins](https://github.com/coolio986/cachy-pulse-plugins). **Settings** at the bottom left, then **Plugins**, lists them and installs, updates, sets up and removes them. Cachy Pulse runs the same without any.
 
-| Plugin | What it does | Needs |
-| --- | --- | --- |
-| [Pump](plugins/pump/README.md) | Sets the speed of the CPU cooler's pump header, fixed or by CPU temperature | An MSI board with a Nuvoton NCT6687D, `python3`, and either the `nct6687` driver or `dkms` with kernel headers to build it |
+- The list is fetched from GitHub when you open that page, never by itself. Downloads use HTTPS and are checked against the checksum in the list.
+- A plugin runs as part of Cachy Pulse with your rights. It is installed for your user only, in `~/.local/share/cachy-pulse/plugins`. One that needs a driver or service asks for an administrator password in a separate step.
+- One plugin file works with every package of Cachy Pulse, the AppImage included. A plugin made for another version is skipped.
+- **Install from file** takes a downloaded plugin, for a PC without internet access.
 
-A plugin is a shared library in `lib/cachy-pulse/plugins` with its setup files in `share/cachy-pulse/plugins`. One that is missing, broken or built for another version is skipped. To write one, see `plugin.h` and `plugins/pump`.
+`plugin-api.h` describes how to write one.
 
 ### Processes
 
@@ -174,7 +175,7 @@ Use `cachy-pulse --once` to print a snapshot.
 
 ## Test
 
-`wizard-test.sh` clicks through the Add PC wizard in a container. `./remote-test.sh debian:13` sets up a throwaway SSH server in Docker and checks what the restricted key can and cannot do. `make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
+`wizard-test.sh` clicks through the Add PC wizard in a container. `./remote-test.sh debian:13` sets up a throwaway SSH server in Docker and checks what the restricted key can and cannot do. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
 
 ```sh
 make check
@@ -182,7 +183,7 @@ make check
 
 ## Rebuild or remove
 
-Run `make install` in this folder to rebuild and reinstall after editing the source. To uninstall, remove any plugin under Settings, Plugins, then stop the recorder from its page (or run `systemctl --user disable --now cachy-pulse-recorder.service` and delete that unit from `~/.config/systemd/user`), remove both executables from `~/.local/bin`, the folders `~/.local/lib/cachy-pulse`, `~/.local/share/cachy-pulse` `~/.local/share/cachy-pulse-agent` and the two entries `cachy-pulse.desktop` and `cachy-pulse-terminal.desktop` from `~/.local/share/applications`. Recordings stay in `~/.local/state/cachy-pulse` until you delete them.
+Run `make install` in this folder to rebuild and reinstall after editing the source. To uninstall, remove any plugin under Settings, Plugins, then stop the recorder from its page (or run `systemctl --user disable --now cachy-pulse-recorder.service` and delete that unit from `~/.config/systemd/user`), remove both executables from `~/.local/bin`, the folders `~/.local/share/cachy-pulse` `~/.local/share/cachy-pulse-agent` and the two entries `cachy-pulse.desktop` and `cachy-pulse-terminal.desktop` from `~/.local/share/applications`. Recordings stay in `~/.local/state/cachy-pulse` until you delete them.
 
 ## Release
 
@@ -190,4 +191,4 @@ GitHub Actions builds every package on each push (`.github/workflows/build.yml`)
 
 ## License
 
-MIT, see `LICENSE`. The kernel driver in `plugins/pump/driver` is by its own authors under GPL-2.0-or-later.
+MIT, see `LICENSE`.

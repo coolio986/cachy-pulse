@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="System monitor for temperatures, load, processes and history"
 arch=(x86_64)
 url="https://github.com/coolio986/cachy-pulse"
-license=(MIT GPL-2.0-or-later)
+license=(MIT)
 depends=(qt6-base)
 optdepends=('openssh: watch other PCs'
             'qt6-svg: window icon'

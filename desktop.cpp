@@ -87,6 +87,11 @@ int main(int argc, char** argv) {
 #endif
 	app.setDesktopFileName("cachy-pulse");
 	app.setWindowIcon(QIcon(sharedFile("icons/hicolor/scalable/apps/cachy-pulse.svg")));
+	if (argc > 1 && !asking && !qstrcmp(argv[1], "--list-plugins")) {
+		for (const PulsePlugin* p : loadPlugins())
+			std::puts(p->id);
+		return 0;
+	}
 	app.setStyle(new Style);
 	QPalette dark;
 	dark.setColor(QPalette::Window, ui::page);
@@ -135,6 +140,27 @@ int main(int argc, char** argv) {
 	}
 #endif
 
+#ifdef PULSE_TEST
+	// Installs a plugin from a local list, see plugin-test.py.
+	if (qEnvironmentVariableIsSet("PULSE_TEST_CATALOG")) {
+		Plugins p(loadPlugins());
+		QTimer wait;
+		bool started = false;
+		QObject::connect(&wait, &QTimer::timeout, [&] {
+			if (p.busy())
+				return;
+			if (!started) {
+				started = true;
+				return p.download(qEnvironmentVariable("PULSE_TEST_INSTALL"));
+			}
+			std::puts(p.describe().toUtf8().constData());
+			app.quit();
+		});
+		p.look();
+		wait.start(50);
+		return app.exec();
+	}
+#endif
 	pulse_init();
 	pulse_tick(1);
 	Machine here(pulse_data);
@@ -602,7 +628,14 @@ int main(int argc, char** argv) {
 	for (const Address& a : Address::load(settings))
 		attach(a);
 #endif
+	options.plugins->relaunch = [&] {
+		const QString image = qEnvironmentVariable("APPIMAGE");
+		if (QProcess::startDetached(image.isEmpty() ? app.applicationFilePath() : image, {"--plugins"}))
+			app.quit();
+	};
 	win.show();
+	if (app.arguments().contains("--plugins"))
+		options.openAt(1);
 	QTimer::singleShot(250, &win, update);
 
 #ifdef PULSE_TEST
@@ -704,7 +737,7 @@ int main(int argc, char** argv) {
 	    {-1, "34-removed", [&] { detach(bar->count() - 1); detach(1); choose(bar->currentIndex()); }},
 	};
 	if (!plugins.empty())
-		steps = {{View::FirstPlugin, "40-pump", [] {}}, {-1, "41-pump-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-pump-overview", [&] { bar->setCurrentIndex(0); }}};
+		steps = {{View::FirstPlugin, "40-plugin", [] {}}, {-1, "41-plugin-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-plugin-overview", [&] { bar->setCurrentIndex(0); }}};
 	size_t at = 0;
 	auto shooter = new QTimer(&win);
 	QObject::connect(shooter, &QTimer::timeout, [&, shooter] {

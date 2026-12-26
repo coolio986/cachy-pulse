@@ -18,10 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends g++ make pkg-config qt6-base-dev
-      - run: make -j4
+      - run: make -j4 all gui-test
       - run: python3 test.py
       - run: python3 agent-test.py
-      - run: python3 plugins/pump/test.py
+      - run: python3 plugin-test.py
 
   # Setting up another PC, with and without a compiler there, and the limits of the key it leaves behind.
   remote:

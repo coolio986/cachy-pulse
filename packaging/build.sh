@@ -31,9 +31,9 @@ deb)
     mkdir -p "$root/pkg/usr/share/doc/cachy-pulse" "$root/pkg/DEBIAN" "$root/debian"
     mv "$root/pkg/usr/share/licenses/cachy-pulse/LICENSE" "$root/pkg/usr/share/doc/cachy-pulse/copyright"
     rm -r "$root/pkg/usr/share/licenses"
-    strip "$root/pkg/usr/bin/"* "$root/pkg/usr/lib/cachy-pulse/plugins/"*.so
+    strip "$root/pkg/usr/bin/"*
     printf 'Source: cachy-pulse\n\nPackage: cachy-pulse\nArchitecture: any\n' > "$root/debian/control"
-    needs=$(cd "$root" && dpkg-shlibdeps -O pkg/usr/bin/* pkg/usr/lib/cachy-pulse/plugins/*.so 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+    needs=$(cd "$root" && dpkg-shlibdeps -O pkg/usr/bin/* 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
     [ -n "$needs" ]
     cat > "$root/pkg/DEBIAN/control" <<END
 Package: cachy-pulse
@@ -44,11 +44,11 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/coolio986/cachy-pulse
 Depends: $needs
-Recommends: openssh-client, python3, pkexec | policykit-1, qt6-wayland, libqt6svg6
-Suggests: dkms
+Recommends: openssh-client, ca-certificates, pkexec | policykit-1, qt6-wayland, libqt6svg6
+Suggests: python3, dkms
 Description: System monitor for temperatures, load, processes and history
  Desktop window and terminal monitor with alerts, a crash-safe recorder and
- other PCs over SSH. An optional plugin controls the CPU cooler's pump header.
+ other PCs over SSH. Plugins for particular hardware are available separately.
 END
     dpkg-deb --root-owner-group --build "$root/pkg" "dist/cachy-pulse_${version}_$(dpkg --print-architecture).deb"
     ;;
@@ -80,7 +80,7 @@ appimage)
     export EXTRA_PLATFORM_PLUGINS="libqoffscreen.so;libqwayland-generic.so;libqwayland-egl.so" EXTRA_QT_MODULES="svg;waylandcompositor"
     # Part of the graphics driver stack, which has to come from the PC, yet not every desktop installs this piece.
     install -Dm644 /usr/lib/x86_64-linux-gnu/libOpenGL.so.0 -t AppDir/usr/lib/fallback
-    PATH="$root:$PATH" ./linuxdeploy --appdir AppDir --deploy-deps-only AppDir/usr/lib/cachy-pulse/plugins \
+    PATH="$root:$PATH" ./linuxdeploy --appdir AppDir \
         --desktop-file AppDir/usr/share/applications/cachy-pulse.desktop --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/cachy-pulse.svg \
         --custom-apprun ../../packaging/AppRun --plugin qt --output appimage
     cp Cachy_Pulse*.AppImage "../../dist/Cachy_Pulse-$version-x86_64.AppImage"
