@@ -207,8 +207,18 @@ class Plugins : public QWidget {
 			job = nullptr;
 			if (!code && removing)
 				return erase(id);
-			finish(id, code == 126 || code == 127 ? QString("Cancelled, nothing was changed.")
+			const bool cancelled = code == 126 || code == 127;
+			const QString title = items[id].title;
+			finish(id, cancelled ? QString("Cancelled, nothing was changed.")
 			           : code ? QString("%1 failed:\n%2").arg(removing ? "Removing" : "Setup", said) : QString("Setup finished."));
+			if (cancelled)
+				return;
+			// It took a password and a while, so the result must not go unnoticed.
+			auto box = new QMessageBox(code ? QMessageBox::Warning : QMessageBox::Information, title,
+			                           code ? "Setup did not finish." : "Setup finished. The page is in the list on the left.", QMessageBox::Ok, this);
+			box->setAttribute(Qt::WA_DeleteOnClose);
+			box->setInformativeText(code ? said : QString());
+			box->open();
 		});
 		QStringList args{"/bin/sh", folder(id) + "/install.sh"};
 		if (removing)
@@ -327,6 +337,7 @@ public:
 			                 ui::dim("&nbsp;&nbsp;" + (here ? have : i.version).toHtmlEscaped()));
 			i.output->setText(!i.note.isEmpty() && (i.note != "Setup finished." || fine) ? i.note : problem);
 			i.output->setVisible(!i.output->text().isEmpty());
+			i.output->setStyleSheet(i.note.contains(" failed") ? "color:" + ui::hex(ui::warning) : QString());
 			i.get->setText(newer ? "Update to " + i.version : "Install");
 			i.get->setVisible(!i.url.isEmpty() && (!here || newer));
 			i.setup->setText(usable && i.loaded && i.loaded->available() ? "Set up again" : "Set up");
