@@ -35,6 +35,16 @@ expect "login was refused" wrong 127.0.0.1,watched
 expect "● Ready" correct-horse 127.0.0.1,watched
 grep -q '^restrict,command="~/.local/bin/cachy-pulse-agent --read-only" ssh-ed25519 ' /home/watched/.ssh/authorized_keys
 if grep -rq correct-horse /home/viewer /work/shots 2>/dev/null; then echo "FAIL: the password was stored" >&2; exit 1; fi
+# An update reaches the PC, is checked there, and a PC that is off does not keep the others from theirs.
+plugin=/home/viewer/.local/share/cachy-pulse/plugins/one
+su - viewer -c "mkdir -p $plugin"
+printf '#!/bin/sh\necho "{}"\n' > $plugin/probe; chmod 755 $plugin/probe
+for v in 1.0.0 1.1.0; do
+    echo '{"id": "one", "title": "One", "version": "'$v'", "api": 4}' > $plugin/plugin.json; chown -R viewer /home/viewer/.local
+    out=$(su - viewer -c "cd /work && QT_QPA_PLATFORM=offscreen PULSE_TEST_SECRET=correct-horse PULSE_TEST_UPDATE=127.0.0.1,watched,no-such-pc.invalid timeout 60 ./bin/gui-test 2>/dev/null" || true)
+    case "$out" in *"▲ Gone: not updated"*"● There: updated, and the new version answers"*) echo "ok: update to $v" ;; *) echo "FAIL: update said: $out" >&2; exit 1 ;; esac
+    [ "$(cat /home/watched/.local/share/cachy-pulse-agent/probes/one.version)" = $v ] || { echo "FAIL: $v did not arrive" >&2; exit 1; }
+done
 rm /etc/ssh/ssh_host_*; ssh-keygen -A >/dev/null; kill "$(cat /run/sshd.pid)"; sleep 1; /usr/sbin/sshd
 expect "not the PC seen before" correct-horse 127.0.0.1,watched
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/00-test.conf

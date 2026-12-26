@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "update.h"
 #include "single.h"
 #include "settings.h"
 #include "view.h"
@@ -144,6 +145,23 @@ int main(int argc, char** argv) {
 		});
 		w.show();
 		click.start(100);
+		return app.exec();
+	}
+	// Updates a PC that the wizard has set up, and the same again with one that is not there.
+	if (qEnvironmentVariableIsSet("PULSE_TEST_UPDATE")) {
+		const QStringList to = qEnvironmentVariable("PULSE_TEST_UPDATE").split(',');
+		Remote remote({"", to[0], to.value(1), setup::keyFile()});
+		QWidget parent;
+		std::vector<Updater::Target> targets;
+		if (to.size() > 2)
+			targets.push_back({"Gone", {"", to[2], to[1], ""}, [] { return nullptr; }});
+		targets.push_back({"There", remote.address, [&] { return &remote; }});
+		auto job = new Updater(&parent, loadPlugins(), targets);
+		job->finished = [&](bool good, const QString& report) {
+			std::puts(report.toUtf8().constData());
+			app.exit(!good);
+		};
+		QTimer::singleShot(0, job, [job] { job->run(); });
 		return app.exec();
 	}
 #endif
@@ -396,23 +414,51 @@ int main(int argc, char** argv) {
 		else
 			QProcess::startDetached("notify-send", {"-a", "Cachy Pulse", "-i", "utilities-system-monitor", heading, body});
 	};
-	// Puts the current agent and the probes of the plugins on another PC. Its key keeps the rights it has.
+	// Puts the current agent and the probes of the plugins on another PC, and on all others that lack them. Keys keep the rights they have.
+	bool updating = false;
 	auto deploy = [&](Tab* t) {
-		if (QMessageBox::question(&win, "Install on " + t->pc->name,
-		                          "This logs in to " + t->remote->address.host + " once, asking for the password if it needs one, and updates for that user:\n\n    ~/.local/bin/cachy-pulse-agent" + setup::plugins() +
+		if (updating)
+			return;
+		const auto installed = loadPlugins(); // As they are on the disk, which is what gets copied
+		std::vector<Updater::Target> targets;
+		QStringList names;
+		for (auto& p : pcs) {
+			Tab* const other = p.get();
+			if (!other->remote || (other != t && (other->remote->state != Remote::Live || !Updater::outdated(*other->remote, installed))))
+				continue;
+			names << other->pc->name;
+			targets.push_back({other->pc->name, other->remote->address, [&pcs, other]() -> Remote* {
+				                   for (auto& p : pcs)
+					                   if (p.get() == other)
+						                   return other->remote.get();
+				                   return nullptr;
+			                   }});
+		}
+		if (QMessageBox::question(&win, "Update " + names.join(", "),
+		                          "This logs in to " + names.join(" and ") + " once, asking for the password if needed, and updates for that user:\n\n    ~/.local/bin/cachy-pulse-agent" + setup::plugins() +
 		                              "\n\nThe key of Cachy Pulse can then start these parts and still nothing else. This PC will see what they report, such as log messages and the names of services and containers there.",
 		                          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
 			return;
-		setup::start(&win, t->remote->address, setup::Update, [&, t](int code, const QString& said) {
-			for (auto& p : pcs) // The tab may have gone meanwhile.
-				if (p.get() == t) {
-					if (code)
-						QMessageBox::warning(&win, "Cachy Pulse", setup::explain(said));
-					else
-						t->remote->start();
-					return;
-				}
-		});
+		updating = true;
+		auto wait = new QProgressDialog(&win);
+		wait->setWindowTitle("Cachy Pulse");
+		wait->setCancelButton(nullptr);
+		wait->setRange(0, 0);
+		wait->setMinimumDuration(0);
+		wait->setMinimumWidth(420);
+		wait->show();
+		auto job = new Updater(&win, installed, targets);
+		job->progress = [wait](const QString& s) { wait->setLabelText(s); };
+		job->finished = [&, wait](bool good, const QString& report) {
+			updating = false;
+			delete wait;
+			auto box = new QMessageBox(good ? QMessageBox::Information : QMessageBox::Warning, "Cachy Pulse", good ? "Everything is up to date." : "Not every PC could be updated.", QMessageBox::Ok, &win);
+			box->setAttribute(Qt::WA_DeleteOnClose);
+			box->setTextFormat(Qt::PlainText);
+			box->setInformativeText(report);
+			box->open();
+		};
+		job->run();
 	};
 	auto build = [&](Tab& t) {
 		t.view = new View(*t.pc, plugins);
@@ -726,7 +772,7 @@ int main(int argc, char** argv) {
 		if (plugins)
 			options.openAt(1);
 	};
-	single.busy = [&] { return app.activeModalWidget() || options.plugins->busy(); };
+	single.busy = [&] { return updating || app.activeModalWidget() || options.plugins->busy(); };
 	single.quit = [&] {
 		single.release();
 		app.quit();

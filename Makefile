@@ -10,7 +10,7 @@ PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
 DATADIR = $(PREFIX)/share
 APPS = $(DESTDIR)$(DATADIR)/applications
-HEADERS = theme.h history.h widgets.h nav.h single.h overview.h processor.h graphics.h processes.h sensors.h \
+HEADERS = theme.h history.h widgets.h nav.h single.h update.h overview.h processor.h graphics.h processes.h sensors.h \
           system.h plugins.h settings.h stalls.h past.h flight.h alerts.h report.h remote.h setup.h wizard.h view.h wire.h plugin.h plugin-api.h
 AGENT = agent.c sampler.c pressure.c sampler.h wire.h agent-install.sh agent-setup.sh cachy-pulse-agent
 SOURCES = VERSION test.py agent-test.py pulse.c agent.c agent-install.sh agent-setup.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \

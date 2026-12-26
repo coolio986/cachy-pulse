@@ -214,13 +214,14 @@ private:
 	};
 	std::map<QString, Section> sections;
 	QLabel *mark = new QLabel, *headline = label("", "tile"), *when = label("", "dim"), *notice = label();
-	QPushButton *again = new QPushButton("Check now"), *edit = new QPushButton, *install = new QPushButton("Install on that PC");
+	QPushButton *again = new QPushButton("Check now"), *edit = new QPushButton, *install = new QPushButton("Update that PC");
 	QHBoxLayout* tiles = new QHBoxLayout;
 	QVBoxLayout* list = new QVBoxLayout;
 	QWidget* body = new QWidget;
 	QTimer timer;
 	double started = -1e9, answered = 0;
 	bool running = false;
+	QString version; // Of the part on the other PC
 	quint64 turn = 0; // Tells a late answer from the one awaited
 
 	Remote* remote() const {
@@ -262,7 +263,10 @@ private:
 		answered = pulse_now();
 		const Remote* r = remote();
 		const bool other = r && r->probes.value(plugin.id) != plugin.info["version"].toString();
-		trouble(other ? "That PC has another version of this plugin. Install it again to update it." : "", other);
+		// After an update of the plugin, this window has the old one until it is started again.
+		const bool newer = other && QVersionNumber::fromString(r->probes.value(plugin.id)) > QVersionNumber::fromString(plugin.info["version"].toString());
+		trouble(newer ? "That PC has a newer version of this plugin. Start Cachy Pulse again, or update the plugin here."
+		        : other ? "That PC has an older version of this plugin." : "", other && !newer);
 		fill(doc.object());
 	}
 	void fill(const QJsonObject& o) {
@@ -533,6 +537,11 @@ private:
 				if (install->isHidden())
 					setLight(Light::None, "Not installed on that PC yet");
 				return trouble("The part of this plugin that reads that PC has to be installed there first.", true);
+			}
+			if (const QString there = r->probes.value(plugin.id); there != version) { // Installed or updated there: ask at once
+				version = there;
+				running = false;
+				started = -1e9;
 			}
 		}
 		// Often while someone looks, now and then for the light in the navigation.

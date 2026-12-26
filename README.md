@@ -91,7 +91,7 @@ Extras for particular hardware are published on their own, at [cachy-pulse-plugi
 - A plugin runs as part of Cachy Pulse with your rights. It is installed for your user only, in `~/.local/share/cachy-pulse/plugins`. One that needs a driver or service asks for an administrator password in a separate step.
 - One plugin file works with every package of Cachy Pulse, the AppImage included. A plugin made for another version is skipped.
 - Most plugins show green, yellow and red lights beside their name and a red mark on the tab of a PC in trouble. A light that turns red also raises a notification, if those are on.
-- Those plugins work on other PCs too. Their part for that PC goes along when you add it. For a PC you already watch, choose **Install on that PC** on the plugin's page, or right-click its tab.
+- Those plugins work on other PCs too. Their part for that PC goes along when you add it. For PCs you already watch, choose **Update that PC** on the plugin's page, or right-click a tab. This updates every connected PC that needs it, checks that the new version answers, and shows the result for each.
 - **Install from file** takes a downloaded plugin, for a PC without internet access.
 
 The repository of the plugins describes how to write one.
