@@ -22,6 +22,7 @@ jobs:
       - run: python3 test.py
       - run: python3 agent-test.py
       - run: python3 plugin-test.py
+      - run: python3 single-test.py
 
   # Setting up another PC, with and without a compiler there, and the limits of the key it leaves behind.
   remote:

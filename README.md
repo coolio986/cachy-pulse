@@ -106,6 +106,10 @@ Filter by name, PID or command line. Sort by any column. Tick **Only mine** to h
 
 Right-click the tab of a PC, This PC included, and choose **Ignore warnings from this PC**. It then gets no mark on its tab and raises no notifications. Its pages still show every light and alert, so you can look when you want to.
 
+### One window
+
+Starting Cachy Pulse while it runs, also when it is hidden in the tray, shows the window that is there. If you start another version, such as after an update, the running copy ends and the new one takes its place. History that is held in memory starts afresh then.
+
 ### Order of the pages
 
 Drag a page in the list on the left to move it, or right-click it to move it up, down or back to the original order. The order is kept for the next start and is the same for every PC. A new plugin appears at the end.

@@ -10,10 +10,10 @@ PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
 DATADIR = $(PREFIX)/share
 APPS = $(DESTDIR)$(DATADIR)/applications
-HEADERS = theme.h history.h widgets.h nav.h overview.h processor.h graphics.h processes.h sensors.h \
+HEADERS = theme.h history.h widgets.h nav.h single.h overview.h processor.h graphics.h processes.h sensors.h \
           system.h plugins.h settings.h stalls.h past.h flight.h alerts.h report.h remote.h setup.h wizard.h view.h wire.h plugin.h plugin-api.h
 AGENT = agent.c sampler.c pressure.c sampler.h wire.h agent-install.sh agent-setup.sh cachy-pulse-agent
-SOURCES = test.py agent-test.py pulse.c agent.c agent-install.sh agent-setup.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \
+SOURCES = VERSION test.py agent-test.py pulse.c agent.c agent-install.sh agent-setup.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \
           cachy-pulse.desktop.in cachy-pulse-terminal.desktop.in
 
 .PHONY: all install clean check
@@ -35,10 +35,11 @@ cachy-pulse: pulse.c sampler.o recorder.o pressure.o sampler.h
 cachy-pulse-agent: agent.c wire.h sampler.o pressure.o sampler.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ agent.c sampler.o pressure.o $(LDLIBS) -lm
 
+VERSION_FLAG = -DPULSE_VERSION='"$(shell cat VERSION)"'
 QT = $(shell $(PKG_CONFIG) --cflags Qt6Widgets Qt6Network)
 QTLIBS = $(shell $(PKG_CONFIG) --libs Qt6Widgets Qt6Network)
-cachy-pulse-gui: desktop.cpp $(HEADERS) sampler.o recorder.o pressure.o sampler.h
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(QT) $(LDFLAGS) -o $@ desktop.cpp sampler.o recorder.o pressure.o $(QTLIBS) $(LDLIBS) -lm
+cachy-pulse-gui: VERSION desktop.cpp $(HEADERS) sampler.o recorder.o pressure.o sampler.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VERSION_FLAG) $(QT) $(LDFLAGS) -o $@ desktop.cpp sampler.o recorder.o pressure.o $(QTLIBS) $(LDLIBS) -lm
 
 # Renders every page off screen into shots/ and exits. See README.md.
 gui-test: desktop.cpp $(HEADERS) sampler.o recorder.o pressure.o sampler.h
@@ -59,6 +60,7 @@ check: cachy-pulse cachy-pulse-agent gui-test
 	python3 test.py
 	python3 agent-test.py
 	python3 plugin-test.py
+	python3 single-test.py
 	mkdir -p shots/state
 	./cachy-pulse --record --dir shots/state > /dev/null & pid=$$!; sleep 6; kill $$pid; wait $$pid
 	CACHY_PULSE_PLUGINS=/nonexistent CACHY_PULSE_STATE=shots/state QT_QPA_PLATFORM=offscreen ./gui-test

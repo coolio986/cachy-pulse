@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "single.h"
 #include "settings.h"
 #include "view.h"
 #include "wizard.h"
@@ -77,6 +78,7 @@ struct Tab {
 } // namespace
 
 int main(int argc, char** argv) {
+	const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN"); // Qt uses it up.
 	QApplication app(argc, argv);
 	app.setApplicationName("Cachy Pulse");
 	const bool asking = qEnvironmentVariableIsSet(PULSE_ASKPASS); // Started by ssh, see setup.h
@@ -93,6 +95,11 @@ int main(int argc, char** argv) {
 			std::puts(p.id.toUtf8().constData());
 		return 0;
 	}
+	Single single;
+#ifndef PULSE_TEST
+	if (!asking && !single.first(token, app.arguments().contains("--plugins")))
+		return 0;
+#endif
 	app.setStyle(new Style);
 	QPalette dark;
 	dark.setColor(QPalette::Window, ui::page);
@@ -708,8 +715,21 @@ int main(int argc, char** argv) {
 #endif
 	options.plugins->relaunch = [&] {
 		const QString image = qEnvironmentVariable("APPIMAGE");
+		single.release(); // Or the new copy would only show this one.
 		if (QProcess::startDetached(image.isEmpty() ? app.applicationFilePath() : image, {"--plugins"}))
 			app.quit();
+		else
+			single.again();
+	};
+	single.show = [&](bool plugins) {
+		reveal();
+		if (plugins)
+			options.openAt(1);
+	};
+	single.busy = [&] { return app.activeModalWidget() || options.plugins->busy(); };
+	single.quit = [&] {
+		single.release();
+		app.quit();
 	};
 	win.show();
 	if (app.arguments().contains("--plugins"))
