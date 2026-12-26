@@ -855,6 +855,13 @@ int main(int argc, char** argv) {
 				     qFatal("The pages were not moved as asked: place %d has page %d, open is %d", k, nav->at(k), page);
 	     }},
 	    {-1, "37-ignored", [&] {
+		     // A report chooses among fixed commands. It cannot bring one, name a place that is no Btrfs, or act on another PC.
+		     for (const QJsonObject& bad : {QJsonObject{{"kind", "rm"}, {"at", "/"}}, QJsonObject{{"kind", "btrfs-check"}, {"at", "/proc"}}, QJsonObject{{"kind", "btrfs-check"}, {"at", "--help"}},
+		                                    QJsonObject{{"kind", "btrfs-check"}, {"at", "/; reboot"}}, QJsonObject{{"command", "reboot"}}, QJsonObject()})
+			     if (!ReportPage::deed(bad, true).command.isEmpty())
+				     qFatal("A report got a command through");
+		     if (!ReportPage::deed({{"kind", "btrfs-check"}, {"at", "/"}}, false).command.isEmpty())
+			     qFatal("A report of another PC may act here");
 		     mute(*pcs[0], true);
 		     mute(*pcs[1], true);
 		     store();
@@ -888,6 +895,7 @@ int main(int argc, char** argv) {
 			                 bar->setCurrentIndex(0);
 			                 // Whatever these PCs report, ignoring one takes away its mark and nothing else.
 			                 for (int k : {0, 1}) {
+				                 mute(*pcs[k], false); // An earlier run may have left it on.
 				                 const bool bad = pcs[k]->view && pcs[k]->view->critical();
 				                 marks();
 				                 if (bad != bar->tabText(k).contains("▲"))

@@ -171,6 +171,30 @@ public:
 };
 
 class ReportPage : public QWidget {
+public:
+	// What a report may offer to do. The commands are fixed here, and only for This PC. A report picks one and names a place.
+	struct Deed {
+		QString title, question;
+		QStringList command;
+	};
+	static Deed deed(const QJsonObject& action, bool local) {
+		const QString kind = action["kind"].toString(), at = action["at"].toString();
+		if (!local || !at.startsWith('/'))
+			return {};
+		const QStorageInfo place(at); // Has to be the top of a mounted Btrfs, whatever the report says.
+		const QString tool = QStandardPaths::findExecutable("btrfs", {"/usr/bin", "/usr/sbin", "/sbin", "/bin"});
+		if (tool.isEmpty() || !place.isValid() || place.fileSystemType() != "btrfs" || place.rootPath() != at)
+			return {};
+		if (kind == "btrfs-check")
+			return {"Check all data", "This reads all data on the file system of " + at + " and compares it with its checksums. Your files are not changed. Where a second copy exists, damage is repaired from it.\n\n"
+			        "It takes a few minutes per 100 GB on an SSD and hours on a large hard disk. Programs may be slower meanwhile. It goes on if you close Cachy Pulse.",
+			        {tool, "scrub", "start", at}};
+		if (kind == "btrfs-reset")
+			return {"Reset the count", "This sets the error count of the file system of " + at + " to zero. No data is changed.", {tool, "device", "stats", "-z", at}};
+		return {};
+	}
+
+private:
 	Machine& pc;
 	const Plugin plugin;
 	struct Metric {
@@ -185,6 +209,8 @@ class ReportPage : public QWidget {
 		QTableWidget* table;
 		QStringList details;
 		QString chosen;
+		QPushButton* act;
+		QList<QJsonObject> actions;
 	};
 	std::map<QString, Section> sections;
 	QLabel *mark = new QLabel, *headline = label("", "tile"), *when = label("", "dim"), *notice = label();
@@ -312,8 +338,42 @@ class ReportPage : public QWidget {
 			it = sections.erase(it);
 		}
 	}
+	void offer(Section& s, int row) {
+		const QString title = row >= 0 && row < s.actions.size() ? deed(s.actions[row], pc.local()).title : QString();
+		s.act->setText(title);
+		s.act->setVisible(!title.isEmpty());
+	}
+	void perform(const QJsonObject& action) {
+		const Deed d = deed(action, pc.local());
+		if (d.title.isEmpty() || QMessageBox::question(this, d.title, d.question + "\n\nYou will be asked for the administrator password.\nCommand:  " + d.command.join(' '),
+		                                               QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
+			return;
+		auto p = new QProcess(this);
+		auto env = QProcessEnvironment::systemEnvironment();
+		if (env.contains("APPIMAGE"))
+			env.remove("LD_LIBRARY_PATH");
+		p->setProcessEnvironment(env);
+		p->setProcessChannelMode(QProcess::MergedChannels);
+		connect(p, &QProcess::errorOccurred, this, [this, p, d](QProcess::ProcessError e) {
+			if (e != QProcess::FailedToStart)
+				return;
+			p->deleteLater();
+			QMessageBox::warning(this, d.title, "pkexec is missing on this PC. Run this in a terminal instead:\nsudo " + d.command.join(' '));
+		});
+		connect(p, &QProcess::finished, this, [this, p, d](int code) {
+			const QString said = QString::fromUtf8(p->readAll()).trimmed().right(1000);
+			p->deleteLater();
+			if (code && code != 126 && code != 127) // Those two mean that the user cancelled.
+				QMessageBox::warning(this, d.title, "It did not work:\n" + said);
+			QTimer::singleShot(1500, this, [this] {
+				if (!running)
+					start();
+			});
+		});
+		p->start("pkexec", d.command);
+	}
 	Section make(const QString& title) {
-		Section s{new Card(title), label("", "dim"), label("", "dim"), new QTableWidget, {}, {}};
+		Section s{new Card(title), label("", "dim"), label("", "dim"), new QTableWidget, {}, {}, new QPushButton, {}};
 		s.card->title->setTextFormat(Qt::PlainText);
 		for (QLabel* l : {s.note, s.detail}) {
 			l->setTextFormat(Qt::PlainText);
@@ -333,6 +393,14 @@ class ReportPage : public QWidget {
 		s.card->body->addWidget(s.table);
 		s.card->body->addWidget(s.detail);
 		s.detail->hide();
+		s.card->body->addWidget(s.act, 0, Qt::AlignLeft);
+		s.act->hide();
+		connect(s.act, &QPushButton::clicked, this, [this, title] {
+			auto it = sections.find(title);
+			const int row = it == sections.end() ? -1 : it->second.table->currentRow();
+			if (row >= 0 && row < it->second.actions.size())
+				perform(it->second.actions[row]);
+		});
 		connect(s.table, &QTableWidget::currentCellChanged, this, [this, title](int row) {
 			auto it = sections.find(title);
 			if (it == sections.end() || row < 0 || row >= it->second.details.size())
@@ -340,6 +408,7 @@ class ReportPage : public QWidget {
 			it->second.chosen = it->second.table->item(row, 1) ? it->second.table->item(row, 1)->text() : QString();
 			it->second.detail->setText(it->second.details[row]);
 			it->second.detail->setVisible(!it->second.details[row].isEmpty());
+			offer(it->second, row);
 		});
 		return s;
 	}
@@ -371,6 +440,7 @@ class ReportPage : public QWidget {
 		}
 		t->setRowCount(count);
 		s.details.clear();
+		s.actions.clear();
 		int chosen = -1;
 		for (int r = 0; r < count; r++) {
 			const QJsonObject row = rows[r].toObject();
@@ -390,17 +460,22 @@ class ReportPage : public QWidget {
 					cell->setToolTip(said.size() > 40 ? "<qt>" + said.toHtmlEscaped() + "</qt>" : QString());
 			}
 			s.details << text(row["detail"], 4000);
+			s.actions << row["action"].toObject();
 			if (!s.chosen.isEmpty() && chosen < 0 && text(cells[0]) == s.chosen)
 				chosen = r;
 		}
 		for (int c = 0; c <= columns; c++)
 			t->horizontalHeader()->setSectionResizeMode(c, c == widest ? QHeaderView::Stretch : QHeaderView::ResizeToContents);
+		for (int r = 0; r < count && chosen < 0 && s.chosen.isEmpty(); r++) // Something to do shows by itself.
+			if (!deed(s.actions[r], pc.local()).title.isEmpty())
+				chosen = r;
 		if (chosen >= 0)
 			t->selectRow(chosen);
 		else
 			t->clearSelection();
 		s.detail->setText(chosen >= 0 ? s.details[chosen] : QString());
 		s.detail->setVisible(!s.detail->text().isEmpty());
+		offer(s, chosen);
 		t->setVisible(count);
 		t->setFixedHeight(t->horizontalHeader()->sizeHint().height() + std::min(count, 14) * 26 + 4);
 		const QString note = count ? text(o["note"], 1000) : text(o["empty"], 1000);

@@ -110,6 +110,10 @@ Right-click the tab of a PC, This PC included, and choose **Ignore warnings from
 
 Starting Cachy Pulse while it runs, also when it is hidden in the tray, shows the window that is there. If you start another version, such as after an update, the running copy ends and the new one takes its place. History that is held in memory starts afresh then.
 
+### Damaged files on Btrfs
+
+When Btrfs has corruption errors on record, **Drive health** explains them and offers **Check all data** for This PC. It starts a Btrfs scrub, asks for the administrator password, and then lists each damaged file with the steps to get it back. When nothing is damaged any more, **Reset the count** clears the old errors. The commands are part of Cachy Pulse. A plugin can only ask for one of them, and never on another PC.
+
 ### Order of the pages
 
 Drag a page in the list on the left to move it, or right-click it to move it up, down or back to the original order. The order is kept for the next start and is the same for every PC. A new plugin appears at the end.

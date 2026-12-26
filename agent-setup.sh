@@ -50,6 +50,7 @@ fi
 
 if [ "$1" = remove ]; then
     rm -rf "$HOME/.local/bin/$agent" "$share" "$HOME/.local/src/cachy-pulse-agent"
+    rm -f "$HOME"/.local/state/cachy-pulse/btrfs-*.json # What the plugin Drive health remembers
     echo "Removed the agent and its key."
 else
     echo "Installed."
