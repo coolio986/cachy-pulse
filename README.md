@@ -102,6 +102,10 @@ Filter by name, PID or command line. Sort by any column. Tick **Only mine** to h
 
 **Terminate** asks the program to close. **Force stop** ends it at once without letting it save. **Suspend** freezes it until you choose **Resume**. Terminate and Force stop ask for confirmation first. These work on your own processes. The same actions are in the right-click menu, along with copying the PID or command line.
 
+### Order of the pages
+
+Drag a page in the list on the left to move it, or right-click it to move it up, down or back to the original order. The order is kept for the next start and is the same for every PC. A new plugin appears at the end.
+
 ### History of a selected period
 
 Drag across a load, pressure, temperature, memory or GPU graph, or click one moment on it. The History page opens with that period: averages and peaks, CPU and GPU temperature, the speed of every fan that turns, and the programs that ran then with their average and peak CPU, GPU and memory, including programs that have since exited. The view stands still while readings continue. Drag again on its graph to narrow the period, click a program to draw it on the graph, or switch to another graph for the same period.
@@ -126,7 +130,7 @@ The tray icon shows the CPU temperature. Click it to show or hide the window. Un
 
 | Key | Action |
 | --- | --- |
-| Ctrl+1 to Ctrl+9, Ctrl+0 | Open a page |
+| Ctrl+1 to Ctrl+9, Ctrl+0 | Open one of the first ten pages, counted from the top |
 | Esc | Leave History and return to the graph you came from |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next or previous PC |
 | Ctrl+, | Settings |

@@ -1,3 +1,4 @@
+#include "nav.h"
 #include "settings.h"
 #include "view.h"
 #include "wizard.h"
@@ -186,19 +187,11 @@ int main(int argc, char** argv) {
 	for (const Plugin& p : plugins)
 		names << p.title;
 	auto tabs = new QButtonGroup(&win);
-	for (int i = 0; i < names.size(); i++) {
-		auto b = new QPushButton(QString(names[i]).replace('&', "&&"));
-		b->setIconSize(QSize(10, 10));
-		b->setObjectName("nav");
-		b->setCheckable(true);
-		b->setCursor(Qt::PointingHandCursor);
-		if (i < 10)
-			b->setToolTip(QString("Ctrl+%1").arg((i + 1) % 10));
-		b->setMinimumWidth(170);
-		tabs->addButton(b, i);
-		side->addWidget(b);
-	}
-	side->addStretch();
+	auto nav = new Nav;
+	for (int i = 0; i < names.size(); i++)
+		tabs->addButton(nav->add(i < View::FirstPlugin ? names[i] : "plugin/" + plugins[i - View::FirstPlugin].id, names[i]), i);
+	nav->load();
+	side->addWidget(nav, 1);
 	auto recording = label("", "dim");
 	recording->setTextFormat(Qt::RichText);
 	recording->setContentsMargins(10, 0, 0, 2);
@@ -304,6 +297,10 @@ int main(int argc, char** argv) {
 		const auto& s = t.pc->data;
 		bool paused = pause->isChecked();
 		marks();
+		for (int i = 0; i < names.size(); i++) {
+			const int at = nav->position(i);
+			tabs->button(i)->setToolTip((at >= 0 && at < 10 ? QString("Ctrl+%1. ").arg((at + 1) % 10) : QString()) + "Drag to move");
+		}
 		for (size_t i = 0; i < plugins.size(); i++) {
 			auto b = tabs->button(View::FirstPlugin + int(i));
 			b->setVisible(plugins[i].available());
@@ -312,7 +309,8 @@ int main(int argc, char** argv) {
 			const ReportPage* r = t.view ? t.view->reports[i] : nullptr;
 			const Light light = r && !(t.remote && t.remote->state != Remote::Live) ? r->light : Light::None;
 			b->setIcon(QIcon(lightMark(light, 10)));
-			b->setToolTip(r && !r->summary.isEmpty() ? "<qt>" + (lightWord(light) + ": " + r->summary).toHtmlEscaped() + "</qt>" : QString());
+			if (r && !r->summary.isEmpty())
+				b->setToolTip("<qt>" + (lightWord(light) + ": " + r->summary).toHtmlEscaped() + "</qt>");
 		}
 		recording->setText(!t.remote && t.view->flight->recording() ? QString("<span style='color:%1'>● Recording</span>").arg(ui::hex(ui::good)) : QString());
 		const bool off = t.remote && t.remote->state != Remote::Live;
@@ -611,7 +609,10 @@ int main(int argc, char** argv) {
 	});
 	QObject::connect(&timer, &QTimer::timeout, update);
 	for (int i = 0; i < 10; i++)
-		QObject::connect(new QShortcut(QKeySequence(QString("Ctrl+%1").arg((i + 1) % 10)), &win), &QShortcut::activated, [&, i] { open(i); });
+		QObject::connect(new QShortcut(QKeySequence(QString("Ctrl+%1").arg((i + 1) % 10)), &win), &QShortcut::activated, [&, i] {
+			if (nav->at(i) >= 0)
+				open(nav->at(i));
+		});
 	QObject::connect(new QShortcut(QKeySequence("Ctrl+P"), &win), &QShortcut::activated, pause, &QPushButton::toggle);
 	QObject::connect(new QShortcut(QKeySequence("Ctrl+Q"), &win), &QShortcut::activated, &app, &QCoreApplication::quit);
 	QObject::connect(new QShortcut(QKeySequence("Ctrl+F"), &win), &QShortcut::activated, [&] {
@@ -774,6 +775,32 @@ int main(int argc, char** argv) {
 	    {-1, "31-agent-waiting", [] {}},
 	    {-1, "32-agent-waiting", [] {}},
 	    {-1, "33-agent-back", [] {}},
+	    {0, "35-nav-dragged", [&] {
+		     nav->restore();
+		     // Alerts onto Processor, with real mouse events. Dragging must not open the page.
+		     QWidget *b = tabs->button(View::AlertsPage), *to = tabs->button(1);
+		     auto send = [&](QEvent::Type type, const QPoint& global) {
+			     QMouseEvent e(type, QPointF(b->mapFromGlobal(global)), QPointF(global), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+			     QCoreApplication::sendEvent(b, &e);
+		     };
+		     const QPoint from = b->mapToGlobal(b->rect().center()), end = to->mapToGlobal(to->rect().center());
+		     send(QEvent::MouseButtonPress, from);
+		     for (int k = 1; k <= 20; k++)
+			     send(QEvent::MouseMove, from + (end - from) * k / 20);
+		     send(QEvent::MouseButtonRelease, end);
+		     nav->move(0, 2);
+		     nav->load(); // As at the next start
+		     const int want[] = {View::AlertsPage, 1, 0, 2, 3};
+		     for (int k = 0; k < 5; k++)
+			     if (nav->at(k) != want[k] || page != 0)
+				     qFatal("The pages were not moved as asked: place %d has page %d, open is %d", k, nav->at(k), page);
+	     }},
+	    {-1, "36-nav-restored", [&] {
+		     nav->restore();
+		     for (int k = 0; k < 10; k++)
+			     if (nav->at(k) != k)
+				     qFatal("The original order was not restored");
+	     }},
 	    {-1, "34-removed", [&] { detach(bar->count() - 1); detach(1); choose(bar->currentIndex()); }},
 	};
 	if (!plugins.empty()) {
