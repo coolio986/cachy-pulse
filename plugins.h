@@ -3,7 +3,7 @@
 #include "plugin.h"
 #include "widgets.h"
 
-class Plugins : public Page {
+class Plugins : public QWidget {
 	struct Row {
 		const PulsePlugin* plugin;
 		QLabel *state, *output;
@@ -53,10 +53,9 @@ class Plugins : public Page {
 	}
 
 public:
-	Plugins(Machine& pc, const std::vector<const PulsePlugin*>& plugins) : Page(pc) {
-		setObjectName("page");
+	explicit Plugins(const std::vector<const PulsePlugin*>& plugins) {
 		auto outer = new QVBoxLayout(this);
-		outer->setContentsMargins(0, 0, 0, 0);
+		outer->setContentsMargins(0, 12, 0, 0);
 		outer->setSpacing(12);
 		if (plugins.empty()) {
 			auto card = new Card("No plugins");

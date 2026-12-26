@@ -5,7 +5,7 @@ A small root service (`pump-control daemon`) writes to the header. The page and 
 
 ## Set up
 
-Open **Plugins** in Cachy Pulse and choose **Set up**. It asks for an administrator password. By hand, from this folder:
+In Cachy Pulse, open **Settings** at the bottom left, then **Plugins**, and choose **Set up**. It asks for an administrator password. By hand, from this folder:
 
 ```sh
 sudo sh install.sh            # undo with: sudo sh install.sh remove

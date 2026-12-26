@@ -36,11 +36,7 @@ class Alerts : public Page {
 	}
 
 public:
-	QCheckBox *notify = new QCheckBox("Show a desktop notification when a rule fires"),
-	          *tray = new QCheckBox("Show the CPU temperature in the system tray"),
-	          *background = new QCheckBox("Keep running in the tray when the window is closed");
 	std::function<void(const QString&, const QString&)> announce;
-	std::function<void()> optionsChanged;
 
 	explicit Alerts(Machine& pc) : Page(pc) {
 		setObjectName("page");
@@ -108,22 +104,6 @@ public:
 		card->body->addStretch();
 		grid->addWidget(card, 0, 0);
 
-		auto options = new Card("Notifications and tray");
-		const std::pair<QCheckBox*, const char*> boxes[] = {{notify, "alerts/notify"}, {tray, "tray/show"}, {background, "tray/background"}};
-		for (const auto& [box, key] : boxes) {
-			box->setChecked(settings.value(key, box != background).toBool());
-			options->body->addWidget(box);
-			const QString name = key;
-			connect(box, &QCheckBox::toggled, this, [this, name](bool on) {
-				settings.setValue(name, on);
-				if (optionsChanged)
-					optionsChanged();
-			});
-		}
-		options->body->addStretch();
-		grid->addWidget(options, 1, 0);
-		options->setVisible(pc.local()); // These belong to the window, not to a PC.
-
 		auto events = new Card("Events this session");
 		log->setHorizontalHeaderLabels({"When", "What happened"});
 		log->verticalHeader()->hide();
@@ -135,11 +115,9 @@ public:
 		log->horizontalHeader()->setStretchLastSection(true);
 		log->setColumnWidth(0, 130);
 		events->body->addWidget(log, 1);
-		grid->addWidget(events, 0, 1, 2, 1);
+		grid->addWidget(events, 0, 1);
 		grid->setColumnStretch(0, 5);
 		grid->setColumnStretch(1, 4);
-		grid->setRowStretch(0, 3);
-		grid->setRowStretch(1, 1);
 	}
 	int active() const {
 		int n = 0;

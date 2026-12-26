@@ -112,6 +112,7 @@ inline const char* stylesheet = R"(
  QPushButton#nav:checked {background:#16302f;color:#55dec7;font-weight:600;}
  QPushButton#add {border:0;background:transparent;color:#9aa7b8;padding:7px 10px;}
  QPushButton#add:hover {color:#edf1f7;background:#151b25;}
+ QTabWidget::pane {border:0;}
  QTabBar {background:transparent;}
  QTabBar::tab {background:transparent;border:0;border-bottom:2px solid transparent;padding:7px 14px;margin-right:4px;font-size:14px;}
  QTabBar::tab:hover {background:#151b25;}

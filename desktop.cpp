@@ -1,3 +1,4 @@
+#include "settings.h"
 #include "view.h"
 
 namespace {
@@ -127,7 +128,7 @@ int main(int argc, char** argv) {
 	brand->setContentsMargins(10, 2, 10, 12);
 	side->addWidget(brand);
 	const auto plugins = loadPlugins();
-	QStringList names = {"Overview", "Processor", "Graphics", "Processes", "Pressure", "Sensors", "Storage and network", "Flight recorder", "Alerts", "History", "Plugins"};
+	QStringList names = {"Overview", "Processor", "Graphics", "Processes", "Pressure", "Sensors", "Storage and network", "Flight recorder", "Alerts", "History"};
 	for (const PulsePlugin* p : plugins)
 		names << p->title;
 	auto tabs = new QButtonGroup(&win);
@@ -150,6 +151,17 @@ int main(int argc, char** argv) {
 	auto foot = label("", "dim");
 	foot->setContentsMargins(10, 0, 0, 0);
 	side->addWidget(foot);
+	Settings options(&win, plugins);
+	auto more = new QPushButton("Settings  ▴");
+	more->setObjectName("nav");
+	more->setCursor(Qt::PointingHandCursor);
+	more->setToolTip("Options and plugins (Ctrl+,)");
+	auto moreMenu = new QMenu(more);
+	moreMenu->addAction("Settings", [&] { options.openAt(0); });
+	moreMenu->addAction("Plugins", [&] { options.openAt(1); });
+	QObject::connect(more, &QPushButton::clicked, [=] { moreMenu->popup(more->mapToGlobal(QPoint(0, -moreMenu->sizeHint().height() - 4))); });
+	side->addWidget(more);
+	QObject::connect(new QShortcut(QKeySequence("Ctrl+,"), &win), &QShortcut::activated, [&] { options.openAt(0); });
 
 	// Header: what machine this is, then the controls that apply to every page.
 	auto content = new QVBoxLayout;
@@ -304,7 +316,7 @@ int main(int argc, char** argv) {
 		render();
 	};
 	auto announce = [&](const QString& heading, const QString& body) {
-		if (!local().alerts->notify->isChecked())
+		if (!options.notify->isChecked())
 			return;
 		if (tray.isVisible())
 			tray.showMessage(heading, body, QSystemTrayIcon::Warning, 10000);
@@ -404,8 +416,8 @@ int main(int argc, char** argv) {
 		render();
 	};
 	auto applyTray = [&]() {
-		bool want = local().alerts->tray->isChecked() && QSystemTrayIcon::isSystemTrayAvailable();
-		local().alerts->background->setEnabled(want);
+		bool want = options.tray->isChecked() && QSystemTrayIcon::isSystemTrayAvailable();
+		options.background->setEnabled(want);
 		if (want && !tray.isVisible()) {
 			tray.setIcon(reading(pulse_data.temps[0]));
 			tray.show();
@@ -522,9 +534,9 @@ int main(int argc, char** argv) {
 		else
 			reveal();
 	});
-	local().alerts->optionsChanged = applyTray;
+	options.changed = applyTray;
 	local().flight->changed = render;
-	win.stay = [&] { return tray.isVisible() && local().alerts->background->isChecked(); };
+	win.stay = [&] { return tray.isVisible() && options.background->isChecked(); };
 	QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] {
 		for (auto& t : pcs)
 			if (t->view)
@@ -569,6 +581,11 @@ int main(int argc, char** argv) {
 		q.grab().save(QString("shots/%1.png").arg(file));
 	}
 	qunsetenv(PULSE_ASKPASS);
+	for (int i : {0, 1}) {
+		options.openAt(i);
+		options.grab().save(QString("shots/%1.png").arg(i ? "39-plugins" : "38-settings"));
+	}
+	options.close();
 	win.resize(1360, 900);
 	for (auto& t : pcs)
 		t->pc->store.window = 20;
@@ -643,7 +660,7 @@ int main(int argc, char** argv) {
 	    {-1, "34-removed", [&] { detach(bar->count() - 1); detach(1); choose(bar->currentIndex()); }},
 	};
 	if (!plugins.empty())
-		steps = {{View::PluginsPage, "39-plugins", [] {}}, {View::FirstPlugin, "40-pump", [] {}}, {-1, "41-pump-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-pump-overview", [&] { bar->setCurrentIndex(0); }}};
+		steps = {{View::FirstPlugin, "40-pump", [] {}}, {-1, "41-pump-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-pump-overview", [&] { bar->setCurrentIndex(0); }}};
 	size_t at = 0;
 	auto shooter = new QTimer(&win);
 	QObject::connect(shooter, &QTimer::timeout, [&, shooter] {

@@ -50,8 +50,7 @@ The header applies to every page. Pick how much time the graphs show (one minute
 | Sensors | Every hardware sensor with its lowest and highest reading this session, the driver's limits and a trend |
 | Storage and network | Space per filesystem, and activity per physical disk and network interface |
 | Flight recorder | Control of the background recorder and a review of what each recording captured before it ended |
-| Alerts | Threshold rules, notification and tray options, and a log of what fired |
-| Plugins | Optional extras for particular hardware, with setup and removal |
+| Alerts | Threshold rules and a log of what fired |
 
 ### Other PCs
 
@@ -83,7 +82,7 @@ PCs that you added with a key of your own keep working. That key usually allows 
 
 ### Plugins
 
-The **Plugins** page lists the optional extras, their state, and buttons to set them up or remove them. They come with every package but do nothing until you set them up. A PC without the right hardware or driver runs Cachy Pulse as usual.
+**Settings** at the bottom left opens the program's own options and its **Plugins**. The list there shows the optional extras, their state, and buttons to set them up or remove them. They come with every package but do nothing until you set them up. A PC without the right hardware or driver runs Cachy Pulse as usual.
 
 | Plugin | What it does | Needs |
 | --- | --- | --- |
@@ -115,7 +114,7 @@ The **CPU wait** column under Processes shows how long each program's threads qu
 
 Each rule has a switch and a limit. A rule fires after three samples in a row beyond its limit and clears after three samples back within it, so a single spike stays quiet. Firing raises a desktop notification and adds a line to the event log. Limits and switches are remembered.
 
-The tray icon shows the CPU temperature. Click it to show or hide the window. Turn on **Keep running in the tray when the window is closed** to keep alerts active after closing the window. Quit from the tray menu or with Ctrl+Q.
+The tray icon shows the CPU temperature. Click it to show or hide the window. Under **Settings**, turn on **Keep running in the tray when the window is closed** to keep alerts active after closing the window. Quit from the tray menu or with Ctrl+Q.
 
 ### Keyboard
 
@@ -124,6 +123,7 @@ The tray icon shows the CPU temperature. Click it to show or hide the window. Tu
 | Ctrl+1 to Ctrl+9, Ctrl+0 | Open a page |
 | Esc | Leave History and return to the graph you came from |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next or previous PC |
+| Ctrl+, | Settings |
 | Ctrl+F | Jump to the process filter |
 | Ctrl+P | Pause or resume |
 | Ctrl+Q | Quit |
@@ -179,7 +179,7 @@ make check
 
 ## Rebuild or remove
 
-Run `make install` in this folder to rebuild and reinstall after editing the source. To uninstall, remove any plugin on the Plugins page, then stop the recorder from its page (or run `systemctl --user disable --now cachy-pulse-recorder.service` and delete that unit from `~/.config/systemd/user`), remove both executables from `~/.local/bin`, the folders `~/.local/lib/cachy-pulse`, `~/.local/share/cachy-pulse` `~/.local/share/cachy-pulse-agent` and the two entries `cachy-pulse.desktop` and `cachy-pulse-terminal.desktop` from `~/.local/share/applications`. Recordings stay in `~/.local/state/cachy-pulse` until you delete them.
+Run `make install` in this folder to rebuild and reinstall after editing the source. To uninstall, remove any plugin under Settings, Plugins, then stop the recorder from its page (or run `systemctl --user disable --now cachy-pulse-recorder.service` and delete that unit from `~/.config/systemd/user`), remove both executables from `~/.local/bin`, the folders `~/.local/lib/cachy-pulse`, `~/.local/share/cachy-pulse` `~/.local/share/cachy-pulse-agent` and the two entries `cachy-pulse.desktop` and `cachy-pulse-terminal.desktop` from `~/.local/share/applications`. Recordings stay in `~/.local/state/cachy-pulse` until you delete them.
 
 ## Release
 

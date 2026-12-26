@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sets up what the Pump page needs: the nct6687 driver and the pump-control service.
-# Cachy Pulse runs this from its Plugins page. By hand:  sudo ./install.sh [remove]
+# Cachy Pulse runs this from Settings, Plugins. By hand:  sudo ./install.sh [remove]
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cd "$(dirname "$0")"

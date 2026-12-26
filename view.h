@@ -5,7 +5,7 @@
 #include "graphics.h"
 #include "overview.h"
 #include "past.h"
-#include "plugins.h"
+#include "plugin.h"
 #include "processes.h"
 #include "processor.h"
 #include "remote.h"
@@ -17,7 +17,7 @@
 // The pages of one PC.
 class View : public QStackedWidget {
 public:
-	enum { ProcessesPage = 3, PressurePage = 4, AlertsPage = 8, HistoryPage = 9, PluginsPage = 10, FirstPlugin = 11 };
+	enum { ProcessesPage = 3, PressurePage = 4, AlertsPage = 8, HistoryPage = 9, FirstPlugin = 10 };
 	Machine& pc;
 	Overview* overview;
 	Processor* processor;
@@ -29,7 +29,6 @@ public:
 	Flight* flight = nullptr; // Only for this PC
 	Alerts* alerts;
 	Past* past;
-	Plugins* extras = nullptr; // Only for this PC
 	int origin = 0; // Page to return to from a selection
 	std::function<void(int)> open;
 
@@ -47,10 +46,6 @@ public:
 			addWidget(elsewhere("Flight recorder", "The flight recorder controls and reviews recordings on this PC only. Choose the This PC tab to use it."));
 		addWidget(alerts = new Alerts(pc));
 		addWidget(past = new Past(pc));
-		if (pc.local())
-			addWidget(extras = new Plugins(pc, plugins));
-		else
-			addWidget(elsewhere("Plugins", "Plugins work on this PC only. Choose the This PC tab to use them."));
 		for (const PulsePlugin* p : plugins)
 			addWidget(pc.local() ? p->create() : elsewhere(p->title, "This page works on this PC only. Choose the This PC tab to use it."));
 
@@ -104,10 +99,6 @@ public:
 			break;
 		case 8: alerts->refresh(); break;
 		case 9: past->refresh(); break;
-		case PluginsPage:
-			if (extras)
-				extras->refresh();
-			break;
 		}
 		currentWidget()->update();
 		for (QWidget* w : currentWidget()->findChildren<QWidget*>())
