@@ -279,15 +279,19 @@ int main(int argc, char** argv) {
 	auto local = [&]() -> View& { return *pcs[0]->view; };
 	auto onScreen = [&] { return win.isVisible() && !win.isMinimized(); };
 	// A mark beside the name tells the state of a PC whose tab is not open.
+	// The user can have the warnings of a PC ignored. Its pages still show them, but nothing calls for attention.
+	auto muteKey = [](const Machine& pc) { return pc.local() ? QString("this-pc") : pc.id; };
+	QStringList mutedPcs = settings.value("muted").toStringList();
+	auto muted = [&](const Tab& t) { return mutedPcs.contains(muteKey(*t.pc)); };
 	auto marks = [&] {
 		for (size_t i = 0; i < pcs.size(); i++) {
 			const Tab& t = *pcs[i];
-			bool off = t.remote && t.remote->state != Remote::Live, critical = t.view && t.view->critical(), firing = critical || (t.view && t.view->alerts->active());
+			bool off = t.remote && t.remote->state != Remote::Live, quiet = muted(t), critical = !quiet && t.view && t.view->critical(), firing = critical || (!quiet && t.view && t.view->alerts->active());
 			QString text = QString(t.pc->name).replace('&', "&&");
 			bar->setTabText(int(i), off ? "○  " + text : firing ? "▲  " + text : text);
 			bar->setTabTextColor(int(i), !off && firing ? critical ? QColor("#ff8a8b") : ui::warning : int(i) == bar->currentIndex() ? ui::accent : ui::ink2);
 			bar->setTabToolTip(int(i), !t.remote ? QString("Read directly") : (off ? QString(t.remote->state == Remote::Connecting ? "Connecting" : "Not connected") : QString("Connected over SSH")) +
-			                                           "\nRight-click to edit or remove");
+			                                           QString(quiet ? "\nIts warnings are ignored" : "") + "\nRight-click for more");
 		}
 	};
 	auto render = [&]() {
@@ -326,10 +330,11 @@ int main(int argc, char** argv) {
 		}
 		QString about = QString("%1  ·  %2  ·  Linux %3").arg(s.hostname, s.model, s.kernel);
 		info->setText(off ? "Last readings before the connection was lost  ·  " + about : about);
+		const bool quiet = muted(t);
 		int hours = int(s.up / 3600), firing = t.view->alerts->active();
 		foot->setText(QString("Up %1 d %2 h\n%3").arg(hours / 24).arg(hours % 24).arg(QTime::currentTime().toString("HH:mm:ss")));
-		alarm->setText(firing ? QString("▲  %1 alert%2").arg(firing).arg(firing > 1 ? "s" : "") : "●  No alerts");
-		alarm->setStyleSheet(firing ? "color:#fbb315;border-color:#7a5a12;" : "color:#9aa7b8;");
+		alarm->setText(firing ? QString("▲  %1 alert%2").arg(firing).arg(firing > 1 ? "s" : "") + (quiet ? ", ignored" : "") : quiet ? "Alerts ignored" : "●  No alerts");
+		alarm->setStyleSheet(firing && !quiet ? "color:#fbb315;border-color:#7a5a12;" : "color:#9aa7b8;");
 		t.view->refresh();
 	};
 	// Per-process disk rates and CPU wait cost more, so they are read only where they are shown.
@@ -405,13 +410,25 @@ int main(int argc, char** argv) {
 	auto build = [&](Tab& t) {
 		t.view = new View(*t.pc, plugins);
 		t.view->open = open;
-		t.view->alerts->announce = announce;
+		t.view->alerts->announce = [&, at = &t](const QString& heading, const QString& body) {
+			if (!muted(*at))
+				announce(heading, body);
+		};
 		for (size_t i = 0; i < plugins.size(); i++)
 			if (ReportPage* r = t.view->reports[i]) {
 				r->paused = [&] { return pause->isChecked(); };
 				r->deploy = [&, at = &t] { deploy(at); };
+				if (t.pc->local())
+					r->others = [&, i] {
+						QJsonArray list;
+						for (auto& p : pcs)
+							if (p->remote)
+								list << QJsonObject{{"name", p->pc->name}, {"host", p->remote->address.host},
+								                    {"report", p->view && p->remote->state == Remote::Live ? p->view->reports[i]->last : QJsonObject()}};
+						return list;
+					};
 				r->changed = [&, r, at = &t, name = plugins[i].title](Light before) {
-					if (r->light == Light::Bad && (before == Light::Good || before == Light::Warn))
+					if (r->light == Light::Bad && !muted(*at) && (before == Light::Good || before == Light::Warn))
 						announce(at->pc->name + ": " + name, r->summary);
 				};
 			}
@@ -469,6 +486,19 @@ int main(int argc, char** argv) {
 			if (t->remote)
 				list.push_back(t->remote->address);
 		Address::save(settings, list);
+		// A PC that was removed is not ignored if it comes back.
+		QStringList kept;
+		for (auto& t : pcs)
+			if (muted(*t))
+				kept << muteKey(*t->pc);
+		settings.setValue("muted", mutedPcs = kept);
+	};
+	auto mute = [&](const Tab& t, bool on) {
+		mutedPcs.removeAll(muteKey(*t.pc));
+		if (on)
+			mutedPcs << muteKey(*t.pc);
+		settings.setValue("muted", mutedPcs);
+		render();
 	};
 	remember = store;
 	auto detach = [&](int i) {
@@ -533,10 +563,19 @@ int main(int argc, char** argv) {
 	});
 	QObject::connect(bar, &QWidget::customContextMenuRequested, [&](const QPoint& at) {
 		int i = bar->tabAt(at);
-		if (i < 1)
+		if (i < 0)
 			return;
 		Tab* const t = pcs[i].get();
 		QMenu m(&win);
+		auto ignore = m.addAction("Ignore warnings from this PC");
+		ignore->setCheckable(true);
+		ignore->setChecked(muted(*t));
+		QObject::connect(ignore, &QAction::toggled, [&, t](bool on) { mute(*t, on); });
+		if (!i) {
+			m.exec(bar->mapToGlobal(at));
+			return;
+		}
+		m.addSeparator();
 		auto again = m.addAction("Reconnect"), renew = m.addAction("Update the agent and plugins there"), edit = m.addAction("Edit"), remove = m.addAction("Remove"), uninstall = m.addAction("Remove, and uninstall there");
 		auto chosen = m.exec(bar->mapToGlobal(at));
 		if (chosen == again)
@@ -795,6 +834,13 @@ int main(int argc, char** argv) {
 			     if (nav->at(k) != want[k] || page != 0)
 				     qFatal("The pages were not moved as asked: place %d has page %d, open is %d", k, nav->at(k), page);
 	     }},
+	    {-1, "37-ignored", [&] {
+		     mute(*pcs[0], true);
+		     mute(*pcs[1], true);
+		     store();
+		     if (settings.value("muted").toStringList().size() != 2 || bar->tabText(0).contains("▲") || bar->tabText(1).contains("▲"))
+			     qFatal("An ignored PC still has a mark");
+	     }},
 	    {-1, "36-nav-restored", [&] {
 		     nav->restore();
 		     for (int k = 0; k < 10; k++)
@@ -818,7 +864,19 @@ int main(int argc, char** argv) {
 				                 for (QTableWidget* t : current().view->currentWidget()->findChildren<QTableWidget*>().mid(0, 1))
 					                 t->selectRow(0);
 			                 }});
-		steps.push_back({0, "59-plugin-overview", [&] { bar->setCurrentIndex(0); }});
+		steps.push_back({0, "59-plugin-overview", [&] {
+			                 bar->setCurrentIndex(0);
+			                 // Whatever these PCs report, ignoring one takes away its mark and nothing else.
+			                 for (int k : {0, 1}) {
+				                 const bool bad = pcs[k]->view && pcs[k]->view->critical();
+				                 marks();
+				                 if (bad != bar->tabText(k).contains("▲"))
+					                 qFatal("The mark of a PC in trouble is wrong");
+				                 mute(*pcs[k], true);
+				                 if (bar->tabText(k).contains("▲") || (pcs[k]->view && pcs[k]->view->critical() != bad))
+					                 qFatal("An ignored PC still has a mark");
+			                 }
+		                 }});
 		ListDialog* dialog = nullptr;
 		for (const Plugin& p : plugins)
 			if (p.info.contains("settings") && !dialog) {

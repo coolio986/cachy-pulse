@@ -240,6 +240,7 @@ class ReportPage : public QWidget {
 		fill(doc.object());
 	}
 	void fill(const QJsonObject& o) {
+		last = o;
 		body->show();
 		setLight(lightOf(o["status"].toString()), text(o["summary"]));
 		QSet<QString> seen;
@@ -422,6 +423,10 @@ class ReportPage : public QWidget {
 		auto env = QProcessEnvironment::systemEnvironment();
 		if (env.contains("APPIMAGE")) // Its libraries are not meant for the programs of the system.
 			env.remove("LD_LIBRARY_PATH");
+		// An overview also gets the latest reports of the other PCs, as JSON on its standard input.
+		const bool overview = plugin.info["overview"].toBool() && others;
+		if (overview)
+			env.insert("CACHY_PULSE_PCS", "stdin");
 		p->setProcessEnvironment(env);
 		connect(p, &QProcess::finished, this, [p, finish](int code, QProcess::ExitStatus how) {
 			const QByteArray json = p->readAllStandardOutput();
@@ -437,6 +442,9 @@ class ReportPage : public QWidget {
 		});
 		QTimer::singleShot(90000, p, [p] { p->kill(); });
 		p->start(plugin.folder + "/probe", QStringList());
+		if (overview)
+			p->write(QJsonDocument(others()).toJson(QJsonDocument::Compact));
+		p->closeWriteChannel();
 	}
 	void tick() {
 		if (running && pulse_now() - started > 100)
@@ -465,6 +473,8 @@ public:
 	std::function<void(Light before)> changed;
 	std::function<void()> deploy;
 	std::function<bool()> paused;
+	QJsonObject last;                   // Latest report
+	std::function<QJsonArray()> others; // Reports of the same plugin on other PCs
 
 	ReportPage(Machine& pc, const Plugin& plugin) : pc(pc), plugin(plugin) {
 		setObjectName("page");

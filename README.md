@@ -102,6 +102,10 @@ Filter by name, PID or command line. Sort by any column. Tick **Only mine** to h
 
 **Terminate** asks the program to close. **Force stop** ends it at once without letting it save. **Suspend** freezes it until you choose **Resume**. Terminate and Force stop ask for confirmation first. These work on your own processes. The same actions are in the right-click menu, along with copying the PID or command line.
 
+### Ignoring a PC
+
+Right-click the tab of a PC, This PC included, and choose **Ignore warnings from this PC**. It then gets no mark on its tab and raises no notifications. Its pages still show every light and alert, so you can look when you want to.
+
 ### Order of the pages
 
 Drag a page in the list on the left to move it, or right-click it to move it up, down or back to the original order. The order is kept for the next start and is the same for every PC. A new plugin appears at the end.
