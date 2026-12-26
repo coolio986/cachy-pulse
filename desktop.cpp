@@ -1,0 +1,646 @@
+#include "view.h"
+
+namespace {
+// Fusion with a check box that stays visible on the dark cards.
+class Style : public QProxyStyle {
+public:
+	Style() : QProxyStyle("Fusion") {}
+	int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override {
+		if (metric == PM_IndicatorWidth || metric == PM_IndicatorHeight)
+			return 16;
+		return QProxyStyle::pixelMetric(metric, option, widget);
+	}
+	void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* p, const QWidget* widget) const override {
+		if (element != PE_IndicatorCheckBox)
+			return QProxyStyle::drawPrimitive(element, option, p, widget);
+		bool on = option->state & State_On;
+		QRectF box = QRectF(option->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+		p->save();
+		p->setRenderHint(QPainter::Antialiasing);
+		p->setOpacity(option->state & State_Enabled ? 1 : 0.45);
+		p->setPen(QPen(on ? ui::accent : option->state & State_MouseOver ? ui::accent : ui::ink3, 1));
+		p->setBrush(on ? ui::accent : ui::surface);
+		p->drawRoundedRect(box, 4, 4);
+		if (on) {
+			p->setPen(QPen(ui::page, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+			p->drawPolyline(QPolygonF({QPointF(box.left() + box.width() * 0.24, box.center().y() + 0.5),
+			                           QPointF(box.left() + box.width() * 0.43, box.bottom() - box.height() * 0.27),
+			                           QPointF(box.right() - box.width() * 0.22, box.top() + box.height() * 0.3)}));
+		}
+		p->restore();
+	}
+};
+// Hides to the tray on close when the user asked for that.
+class Window : public QWidget {
+public:
+	std::function<bool()> stay;
+
+protected:
+	void closeEvent(QCloseEvent* e) override {
+		if (stay && stay()) {
+			e->ignore();
+			hide();
+			return;
+		}
+		e->accept();
+		QCoreApplication::quit();
+	}
+};
+// Tray icon that shows the CPU temperature as a number.
+QIcon reading(double celsius) {
+	QPixmap pm(64, 64);
+	pm.fill(Qt::transparent);
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(Qt::NoPen);
+	p.setBrush(celsius >= 93 ? ui::critical : celsius >= 85 ? ui::warning : ui::surface);
+	p.drawRoundedRect(QRectF(1, 1, 62, 62), 14, 14);
+	QFont f;
+	f.setPixelSize(38);
+	f.setWeight(QFont::DemiBold);
+	p.setFont(f);
+	p.setPen(celsius >= 85 && celsius < 93 ? ui::page : ui::ink);
+	p.drawText(pm.rect(), Qt::AlignCenter, celsius < 0 ? "–" : QString::number(qRound(celsius)));
+	return QIcon(pm);
+}
+// One PC in the tab bar.
+struct Tab {
+	std::unique_ptr<Remote> remote; // Empty for this PC
+	Machine* pc = nullptr;
+	QStackedWidget* holder = nullptr;
+	Waiting* waiting = nullptr;
+	View* view = nullptr;
+};
+} // namespace
+
+int main(int argc, char** argv) {
+	QApplication app(argc, argv);
+	app.setApplicationName("Cachy Pulse");
+#ifdef PULSE_TEST
+	app.setOrganizationName("cachy-pulse-test");
+	QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QDir::currentPath() + "/shots/settings");
+#else
+	app.setOrganizationName("cachy-pulse");
+#endif
+	app.setDesktopFileName("cachy-pulse");
+	app.setWindowIcon(QIcon(sharedFile("icons/hicolor/scalable/apps/cachy-pulse.svg")));
+	app.setStyle(new Style);
+	QPalette dark;
+	dark.setColor(QPalette::Window, ui::page);
+	dark.setColor(QPalette::WindowText, ui::ink);
+	dark.setColor(QPalette::Base, ui::surface);
+	dark.setColor(QPalette::AlternateBase, ui::raised);
+	dark.setColor(QPalette::Text, ui::ink);
+	dark.setColor(QPalette::Button, ui::raised);
+	dark.setColor(QPalette::ButtonText, ui::ink);
+	dark.setColor(QPalette::Highlight, QColor("#28505a"));
+	dark.setColor(QPalette::HighlightedText, ui::ink);
+	dark.setColor(QPalette::PlaceholderText, ui::ink3);
+	dark.setColor(QPalette::Disabled, QPalette::Text, ui::ink3);
+	dark.setColor(QPalette::Disabled, QPalette::WindowText, ui::ink3);
+	dark.setColor(QPalette::Disabled, QPalette::ButtonText, ui::ink3);
+	app.setPalette(dark);
+	app.setStyleSheet(ui::stylesheet);
+	QSettings settings;
+
+	pulse_init();
+	pulse_tick(1);
+	Machine here(pulse_data);
+	here.name = "This PC";
+	here.store.record();
+
+	Window win;
+	win.setObjectName("window");
+	win.setWindowTitle("Cachy Pulse");
+	auto outer = new QHBoxLayout(&win);
+	outer->setContentsMargins(14, 14, 18, 12);
+	outer->setSpacing(16);
+
+	// Navigation.
+	auto side = new QVBoxLayout;
+	side->setSpacing(4);
+	outer->addLayout(side);
+	auto brand = label("<span style='color:#55dec7'>Cachy</span> Pulse", "brand");
+	brand->setContentsMargins(10, 2, 10, 12);
+	side->addWidget(brand);
+	const auto plugins = loadPlugins();
+	QStringList names = {"Overview", "Processor", "Graphics", "Processes", "Pressure", "Sensors", "Storage and network", "Flight recorder", "Alerts", "History", "Plugins"};
+	for (const PulsePlugin* p : plugins)
+		names << p->title;
+	auto tabs = new QButtonGroup(&win);
+	for (int i = 0; i < names.size(); i++) {
+		auto b = new QPushButton(names[i]);
+		b->setObjectName("nav");
+		b->setCheckable(true);
+		b->setCursor(Qt::PointingHandCursor);
+		if (i < 10)
+			b->setToolTip(QString("Ctrl+%1").arg((i + 1) % 10));
+		b->setMinimumWidth(170);
+		tabs->addButton(b, i);
+		side->addWidget(b);
+	}
+	side->addStretch();
+	auto recording = label("", "dim");
+	recording->setTextFormat(Qt::RichText);
+	recording->setContentsMargins(10, 0, 0, 2);
+	side->addWidget(recording);
+	auto foot = label("", "dim");
+	foot->setContentsMargins(10, 0, 0, 0);
+	side->addWidget(foot);
+
+	// Header: what machine this is, then the controls that apply to every page.
+	auto content = new QVBoxLayout;
+	content->setSpacing(12);
+	outer->addLayout(content, 1);
+	auto strip = new QHBoxLayout;
+	strip->setSpacing(6);
+	auto bar = new QTabBar;
+	bar->setExpanding(false);
+	bar->setDrawBase(false);
+	bar->setUsesScrollButtons(true);
+	bar->setFocusPolicy(Qt::NoFocus);
+	bar->setContextMenuPolicy(Qt::CustomContextMenu);
+	bar->setCursor(Qt::PointingHandCursor);
+	auto add = new QPushButton("+  Add PC");
+	add->setObjectName("add");
+	add->setCursor(Qt::PointingHandCursor);
+	add->setToolTip("Watch another PC over SSH");
+	strip->addWidget(bar);
+	strip->addWidget(add);
+	strip->addStretch();
+	content->addLayout(strip);
+	auto top = new QHBoxLayout;
+	top->setSpacing(10);
+	content->addLayout(top);
+	auto heading = new QVBoxLayout;
+	heading->setSpacing(1);
+	auto title = label(names[0], "heading");
+	auto info = label("", "dim");
+	info->setTextFormat(Qt::PlainText);
+	heading->addWidget(title);
+	heading->addWidget(info);
+	info->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // Gives way to the controls.
+	top->addLayout(heading, 1);
+	auto alarm = new QPushButton;
+	alarm->setCursor(Qt::PointingHandCursor);
+	alarm->setToolTip("Open alerts");
+	top->addWidget(alarm);
+	auto status = label();
+	status->setMinimumWidth(64);
+	top->addWidget(status);
+	auto range = new QComboBox;
+	range->addItems({"Last minute", "Last 5 minutes", "Last 15 minutes", "Last hour"});
+	range->setToolTip("Time shown by every graph");
+	top->addWidget(range);
+	auto speed = new QComboBox;
+	speed->addItems({"Every 1 s", "Every 2 s", "Every 5 s", "Every 10 s"});
+	speed->setToolTip("How often readings are taken");
+	top->addWidget(speed);
+	auto pause = new QPushButton("Pause");
+	pause->setCheckable(true);
+	pause->setToolTip("Ctrl+P");
+	top->addWidget(pause);
+
+	auto stack = new QStackedWidget;
+	content->addWidget(stack, 1);
+	std::vector<std::unique_ptr<Tab>> pcs;
+	int page = 0;
+
+	const int windows[] = {60, 300, 900, 3600}, seconds[] = {1, 2, 5, 10};
+	QSystemTrayIcon tray;
+	QMenu trayMenu;
+	QTimer timer;
+	int shownTemp = -1000;
+
+	auto current = [&]() -> Tab& { return *pcs[std::max(0, bar->currentIndex())]; };
+	auto local = [&]() -> View& { return *pcs[0]->view; };
+	auto onScreen = [&] { return win.isVisible() && !win.isMinimized(); };
+	// A mark beside the name tells the state of a PC whose tab is not open.
+	auto marks = [&] {
+		for (size_t i = 0; i < pcs.size(); i++) {
+			const Tab& t = *pcs[i];
+			bool off = t.remote && t.remote->state != Remote::Live, firing = t.view && t.view->alerts->active();
+			QString text = QString(t.pc->name).replace('&', "&&");
+			bar->setTabText(int(i), off ? "○  " + text : firing ? "▲  " + text : text);
+			bar->setTabTextColor(int(i), !off && firing ? ui::warning : int(i) == bar->currentIndex() ? ui::accent : ui::ink2);
+			bar->setTabToolTip(int(i), !t.remote ? QString("Read directly") : (off ? QString(t.remote->state == Remote::Connecting ? "Connecting" : "Not connected") : QString("Connected over SSH")) +
+			                                           "\nRight-click to edit or remove");
+		}
+	};
+	auto render = [&]() {
+		if (pcs.empty())
+			return;
+		Tab& t = current();
+		const auto& s = t.pc->data;
+		bool paused = pause->isChecked();
+		marks();
+		for (size_t i = 0; i < plugins.size(); i++)
+			tabs->button(View::FirstPlugin + int(i))->setVisible(plugins[i]->available());
+		recording->setText(!t.remote && t.view->flight->recording() ? QString("<span style='color:%1'>● Recording</span>").arg(ui::hex(ui::good)) : QString());
+		const bool off = t.remote && t.remote->state != Remote::Live;
+		const bool late = t.remote && !off && !paused && t.remote->quiet() > seconds[speed->currentIndex()] + 4;
+		status->setText(off ? t.remote->state == Remote::Connecting ? "○  Connecting" : "○  Not connected" : paused ? "Paused" : late ? "○  No readings" : "●  Live");
+		status->setToolTip(off ? t.remote->message : late ? QString("The last reading came %1 ago").arg(ui::span(t.remote->quiet())) : QString());
+		status->setStyleSheet(off || paused || late ? "color:#fbb315" : "color:#0aac23");
+		alarm->setVisible(t.view);
+		if (!t.view) {
+			info->setText(t.remote->address.host);
+			foot->setText("");
+			return t.waiting->refresh();
+		}
+		QString about = QString("%1  ·  %2  ·  Linux %3").arg(s.hostname, s.model, s.kernel);
+		info->setText(off ? "Last readings before the connection was lost  ·  " + about : about);
+		int hours = int(s.up / 3600), firing = t.view->alerts->active();
+		foot->setText(QString("Up %1 d %2 h\n%3").arg(hours / 24).arg(hours % 24).arg(QTime::currentTime().toString("HH:mm:ss")));
+		alarm->setText(firing ? QString("▲  %1 alert%2").arg(firing).arg(firing > 1 ? "s" : "") : "●  No alerts");
+		alarm->setStyleSheet(firing ? "color:#fbb315;border-color:#7a5a12;" : "color:#9aa7b8;");
+		t.view->refresh();
+	};
+	// Per-process disk rates and CPU wait cost more, so they are read only where they are shown.
+	auto detail = [&](const Tab& t) { return &t == &current() && page == View::ProcessesPage && onScreen() ? 2 : 1; };
+	auto sample = [&]() {
+		pulse_tick(detail(*pcs[0]));
+		here.store.record();
+		local().evaluate();
+		if (tray.isVisible() && qRound(pulse_data.temps[0]) != shownTemp) {
+			shownTemp = qRound(pulse_data.temps[0]);
+			tray.setIcon(reading(pulse_data.temps[0]));
+		}
+		if (tray.isVisible())
+			tray.setToolTip(QString("CPU %1 °C, %2 % busy\nMemory %3 of %4 GiB")
+			                    .arg(pulse_data.temps[0], 0, 'f', 0)
+			                    .arg(pulse_data.busy[0], 0, 'f', 0)
+			                    .arg(pulse_data.used, 0, 'f', 1)
+			                    .arg(pulse_data.ram, 0, 'f', 1));
+		if (!onScreen())
+			return;
+		// Another PC redraws when its own reading arrives. Until then only its state can change.
+		if (!current().remote || current().remote->state != Remote::Live || current().remote->quiet() > seconds[speed->currentIndex()] + 4)
+			render();
+		else
+			marks();
+	};
+	auto update = [&]() {
+		if (!pause->isChecked())
+			sample();
+	};
+	auto levels = [&] {
+		for (auto& t : pcs)
+			if (t->remote)
+				t->remote->setLevel(detail(*t));
+	};
+	// The same page stays open when the PC changes, which makes them easy to compare.
+	auto open = [&](int i) {
+		page = i;
+		tabs->button(i)->setChecked(true);
+		if (current().view)
+			current().view->setCurrentIndex(i);
+		title->setText(names[i]);
+		settings.setValue("page", i);
+		levels();
+		render();
+	};
+	auto announce = [&](const QString& heading, const QString& body) {
+		if (!local().alerts->notify->isChecked())
+			return;
+		if (tray.isVisible())
+			tray.showMessage(heading, body, QSystemTrayIcon::Warning, 10000);
+		else
+			QProcess::startDetached("notify-send", {"-a", "Cachy Pulse", "-i", "utilities-system-monitor", heading, body});
+	};
+	auto build = [&](Tab& t) {
+		t.view = new View(*t.pc, plugins);
+		t.view->open = open;
+		t.view->alerts->announce = announce;
+		t.view->setCurrentIndex(page);
+		t.holder->addWidget(t.view);
+		t.holder->setCurrentWidget(t.view);
+	};
+	auto demolish = [&](Tab& t) {
+		if (!t.view)
+			return;
+		t.view->stalls->finish();
+		delete t.view;
+		t.view = nullptr;
+	};
+	auto attach = [&](const Address& address) {
+		auto made = std::make_unique<Tab>();
+		Tab* t = made.get();
+		t->remote = std::make_unique<Remote>(address);
+		t->pc = t->remote.get();
+		t->pc->store.window = windows[std::max(0, range->currentIndex())];
+		t->holder = new QStackedWidget;
+		t->holder->addWidget(t->waiting = new Waiting(*t->remote));
+		stack->addWidget(t->holder);
+		pcs.push_back(std::move(made));
+		bar->addTab(t->pc->name);
+		t->remote->setInterval(seconds[std::max(0, speed->currentIndex())]);
+		t->remote->setPaused(pause->isChecked());
+		t->remote->sampled = [&, t](bool fresh) {
+			if (fresh) {
+				demolish(*t);
+				t->pc->reset();
+			}
+			t->pc->store.record();
+			if (!t->view)
+				build(*t);
+			t->view->evaluate();
+			if (t == &current() && onScreen())
+				render();
+		};
+		t->remote->changed = [&, t] {
+			t->waiting->refresh();
+			// Something the user has to settle takes the place of old readings. A short outage does not.
+			if (t->view)
+				t->holder->setCurrentWidget(t->remote->state == Remote::Offline && t->remote->problem != Remote::Network ? static_cast<QWidget*>(t->waiting) : t->view);
+			if (onScreen())
+				render();
+		};
+		t->remote->start();
+	};
+	auto store = [&] {
+		std::vector<Address> list;
+		for (auto& t : pcs)
+			if (t->remote)
+				list.push_back(t->remote->address);
+		Address::save(settings, list);
+	};
+	auto detach = [&](int i) {
+		Tab* t = pcs[i].get();
+		demolish(*t);
+		// Leave the bar and the list in step before anything can redraw.
+		QSignalBlocker quiet(bar);
+		stack->removeWidget(t->holder);
+		delete t->holder;
+		bar->removeTab(i);
+		pcs.erase(pcs.begin() + i);
+	};
+	auto choose = [&](int i) {
+		if (i < 0 || i >= int(pcs.size()))
+			return;
+		stack->setCurrentWidget(pcs[i]->holder);
+		open(page);
+	};
+	{
+		auto t = std::make_unique<Tab>();
+		t->pc = &here;
+		t->holder = new QStackedWidget;
+		stack->addWidget(t->holder);
+		pcs.push_back(std::move(t));
+		bar->addTab(here.name);
+		build(*pcs[0]);
+	}
+	auto reveal = [&]() {
+		win.show();
+		win.setWindowState(win.windowState() & ~Qt::WindowMinimized);
+		win.raise();
+		win.activateWindow();
+		render();
+	};
+	auto applyTray = [&]() {
+		bool want = local().alerts->tray->isChecked() && QSystemTrayIcon::isSystemTrayAvailable();
+		local().alerts->background->setEnabled(want);
+		if (want && !tray.isVisible()) {
+			tray.setIcon(reading(pulse_data.temps[0]));
+			tray.show();
+		} else if (!want && tray.isVisible())
+			tray.hide();
+	};
+
+	QObject::connect(tabs, &QButtonGroup::idClicked, open);
+	QObject::connect(alarm, &QPushButton::clicked, [&] { open(View::AlertsPage); });
+	QObject::connect(bar, &QTabBar::currentChanged, choose);
+	QObject::connect(add, &QPushButton::clicked, [&] {
+		AddressDialog ask(&win);
+		if (ask.exec() != QDialog::Accepted)
+			return;
+		attach(ask.address());
+		store();
+		bar->setCurrentIndex(int(pcs.size()) - 1);
+	});
+	QObject::connect(bar, &QWidget::customContextMenuRequested, [&](const QPoint& at) {
+		int i = bar->tabAt(at);
+		if (i < 1)
+			return;
+		Tab* const t = pcs[i].get();
+		QMenu m(&win);
+		auto again = m.addAction("Reconnect"), edit = m.addAction("Edit"), remove = m.addAction("Remove");
+		auto chosen = m.exec(bar->mapToGlobal(at));
+		if (chosen == again)
+			t->remote->start();
+		else if (chosen == edit) {
+			AddressDialog ask(&win, t->remote->address);
+			if (ask.exec() != QDialog::Accepted)
+				return;
+			// A changed address may be another PC, so begin again with an empty history.
+			detach(i);
+			attach(ask.address());
+			store();
+			bar->setCurrentIndex(int(pcs.size()) - 1);
+			choose(bar->currentIndex());
+		} else if (chosen == remove) {
+			detach(i);
+			store();
+			choose(bar->currentIndex());
+		}
+	});
+	QObject::connect(new QShortcut(QKeySequence("Esc"), &win), &QShortcut::activated, [&] {
+		if (page == View::HistoryPage && current().view)
+			current().view->past->leave();
+	});
+	for (int step : {1, -1})
+		QObject::connect(new QShortcut(QKeySequence(step > 0 ? "Ctrl+Tab" : "Ctrl+Shift+Tab"), &win), &QShortcut::activated,
+		                 [&, step] { bar->setCurrentIndex((bar->currentIndex() + step + bar->count()) % bar->count()); });
+	QObject::connect(pause, &QPushButton::toggled, [&](bool checked) {
+		pause->setText(checked ? "Resume" : "Pause");
+		for (auto& t : pcs)
+			if (t->remote)
+				t->remote->setPaused(checked);
+		if (checked) {
+			timer.stop();
+			render();
+		} else {
+			sample();
+			timer.start();
+		}
+	});
+	QObject::connect(speed, &QComboBox::currentIndexChanged, [&](int i) {
+		timer.setInterval(seconds[i] * 1000);
+		settings.setValue("interval", i);
+		for (auto& t : pcs)
+			if (t->remote)
+				t->remote->setInterval(seconds[i]);
+	});
+	QObject::connect(range, &QComboBox::currentIndexChanged, [&](int i) {
+		for (auto& t : pcs)
+			t->pc->store.window = windows[i];
+		settings.setValue("window", i);
+		render();
+	});
+	QObject::connect(&timer, &QTimer::timeout, update);
+	for (int i = 0; i < 10; i++)
+		QObject::connect(new QShortcut(QKeySequence(QString("Ctrl+%1").arg((i + 1) % 10)), &win), &QShortcut::activated, [&, i] { open(i); });
+	QObject::connect(new QShortcut(QKeySequence("Ctrl+P"), &win), &QShortcut::activated, pause, &QPushButton::toggle);
+	QObject::connect(new QShortcut(QKeySequence("Ctrl+Q"), &win), &QShortcut::activated, &app, &QCoreApplication::quit);
+	QObject::connect(new QShortcut(QKeySequence("Ctrl+F"), &win), &QShortcut::activated, [&] {
+		open(View::ProcessesPage);
+		if (current().view)
+			current().view->tasks->focusFilter();
+	});
+
+	trayMenu.addAction("Show Cachy Pulse", reveal);
+	trayMenu.addAction("Pause or resume", pause, &QPushButton::toggle);
+	trayMenu.addSeparator();
+	trayMenu.addAction("Quit", &app, &QCoreApplication::quit);
+	tray.setContextMenu(&trayMenu);
+	QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason why) {
+		if (why != QSystemTrayIcon::Trigger)
+			return;
+		if (win.isVisible() && !win.isMinimized())
+			win.hide();
+		else
+			reveal();
+	});
+	local().alerts->optionsChanged = applyTray;
+	local().flight->changed = render;
+	win.stay = [&] { return tray.isVisible() && local().alerts->background->isChecked(); };
+	QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] {
+		for (auto& t : pcs)
+			if (t->view)
+				t->view->stalls->finish();
+		settings.setValue("geometry", win.saveGeometry());
+	});
+	app.setQuitOnLastWindowClosed(false);
+
+	speed->setCurrentIndex(std::clamp(settings.value("interval", 0).toInt(), 0, 3));
+	range->setCurrentIndex(std::clamp(settings.value("window", 0).toInt(), 0, 3));
+	timer.start(seconds[speed->currentIndex()] * 1000);
+	int last = settings.value("page", 0).toInt(); // Its plugin may be gone
+	if (last < 0 || last >= names.size() || (last >= View::FirstPlugin && !plugins[last - View::FirstPlugin]->available()))
+		last = 0;
+	open(last);
+	win.setMinimumSize(1120, 720);
+	win.resize(QSize(1360, 900).boundedTo(app.primaryScreen()->availableSize() - QSize(40, 80)));
+	if (settings.contains("geometry"))
+		win.restoreGeometry(settings.value("geometry").toByteArray());
+	applyTray();
+#ifdef PULSE_TEST
+	attach({"Agent", "agent", "", ""});
+	if (!qEnvironmentVariableIsEmpty("PULSE_TEST_HOST")) // user@host,key
+		attach({"SSH", qEnvironmentVariable("PULSE_TEST_HOST").section('@', 1).section(',', 0, 0), qEnvironmentVariable("PULSE_TEST_HOST").section('@', 0, 0),
+		        qEnvironmentVariable("PULSE_TEST_HOST").section(',', 1)});
+	attach({"Refused", "127.0.0.1", "nobody", "/dev/null"});
+#else
+	for (const Address& a : Address::load(settings))
+		attach(a);
+#endif
+	win.show();
+	QTimer::singleShot(250, &win, update);
+
+#ifdef PULSE_TEST
+	// Render every page off screen. Samples arrive quickly so the graphs have something to show.
+	QDir().mkpath("shots");
+	win.resize(1360, 900);
+	for (auto& t : pcs)
+		t->pc->store.window = 20;
+	View *v = &local(), *w = nullptr;
+	timer.setInterval(150);
+	struct Step {
+		int page;
+		const char* file;
+		std::function<void()> before;
+	};
+	auto plots = [&](QWidget* page) {
+		std::vector<Plot*> found;
+		for (QWidget* w : page->findChildren<QWidget*>())
+			if (auto p = dynamic_cast<Plot*>(w))
+				found.push_back(p);
+		return found;
+	};
+	// Real mouse events across the middle of a graph.
+	auto drag = [&](const QList<QWidget*>& among, const Ring* ring, bool release) {
+		for (QWidget* w : among) {
+			auto p = dynamic_cast<Plot*>(w);
+			if (!p || p->series.empty() || p->series[0].ring != ring)
+				continue;
+			auto send = [&](QEvent::Type type, double x) {
+				QPointF at(p->width() * x, p->height() / 2.);
+				QMouseEvent e(type, at, p->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+				QCoreApplication::sendEvent(p, &e);
+			};
+			send(QEvent::MouseButtonPress, 0.70);
+			send(QEvent::MouseMove, 0.90);
+			if (release)
+				send(QEvent::MouseButtonRelease, 0.90);
+			return;
+		}
+	};
+	std::vector<Step> steps = {
+	    {0, "01-overview", [] {}},
+	    {0, "02-overview-hover", [&] { for (Plot* p : plots(v->overview)) p->hover = p->width() * 0.6; }},
+	    {1, "03-processor", [&] { for (Plot* p : plots(v->overview)) p->hover = -1; }},
+	    {2, "04-graphics", [] {}},
+	    {3, "05-processes", [&] { v->tasks->selectFirst(); }},
+	    {3, "06-processes-tree", [&] { v->tasks->setView(1); }},
+	    {3, "07-processes-groups", [&] { v->tasks->setView(2); v->tasks->selectFirst(); }},
+	    {4, "12-pressure", [] {}},
+	    {5, "08-sensors", [] {}},
+	    {6, "09-storage-network", [] {}},
+	    {7, "10-flight-recorder", [] {}},
+	    {8, "11-alerts", [] {}},
+	    {1, "13-processor-drag", [&] { drag(v->processor->findChildren<QWidget*>(), &here.store.user, false); }},
+	    {2, "14-graphics-selected", [&] { drag(v->graphics->findChildren<QWidget*>(), &here.store.gpu[0].busy, true); }},
+	    {-1, "15-history-gpu", [] {}},
+	    {-1, "16-history-cpu", [&] { v->past->live(); v->past->inspect(&here.store.cpu, 0); }},
+	    {-1, "17-history-program", [&] { drag({v->past->graph()}, &here.store.cpu, true); }},
+	    {-1, "18-history-program", [&] { v->past->selectRow(0); }},
+	    {0, "20-agent-overview", [&] { bar->setCurrentIndex(1); w = current().view; }},
+	    {3, "21-agent-processes", [&] { w->tasks->selectFirst(); }},
+	    {4, "22-agent-pressure", [] {}},
+	    {2, "23-agent-graphics", [&] { drag(w->graphics->findChildren<QWidget*>(), &current().pc->store.gpu[0].busy, true); }},
+	    {-1, "24-agent-history", [] {}},
+	    {7, "25-agent-recorder", [] {}},
+	    {8, "26-agent-alerts", [] {}},
+	    {0, "27-ssh", [&] { bar->setCurrentIndex(2); }},
+	    {-1, "28-refused", [&] { bar->setCurrentIndex(bar->count() - 1); }},
+	    {-1, "29-agent-lost", [&] { // Only the agent this test started
+		     bar->setCurrentIndex(1);
+		     QProcess::execute("pkill", {"-P", QString::number(getpid()), "cachy-pulse-age"});
+	     }},
+	    {-1, "30-agent-waiting", [] {}},
+	    {-1, "31-agent-waiting", [] {}},
+	    {-1, "32-agent-waiting", [] {}},
+	    {-1, "33-agent-back", [] {}},
+	    {-1, "34-removed", [&] { detach(bar->count() - 1); detach(1); choose(bar->currentIndex()); }},
+	};
+	if (!plugins.empty())
+		steps = {{View::PluginsPage, "39-plugins", [] {}}, {View::FirstPlugin, "40-pump", [] {}}, {-1, "41-pump-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-pump-overview", [&] { bar->setCurrentIndex(0); }}};
+	size_t at = 0;
+	auto shooter = new QTimer(&win);
+	QObject::connect(shooter, &QTimer::timeout, [&, shooter] {
+		static bool armed = false;
+		if (at >= steps.size()) {
+			shooter->stop();
+			pause->click();
+			speed->setCurrentIndex(1);
+			pause->click();
+			range->setCurrentIndex(2);
+			win.close();
+			return;
+		}
+		if (!armed) {
+			if (steps[at].page >= 0)
+				open(steps[at].page);
+			steps[at].before();
+			render();
+			armed = true;
+			return;
+		}
+		win.grab().save(QString("shots/%1.png").arg(steps[at].file));
+		armed = false;
+		at++;
+	});
+	QTimer::singleShot(4500, &win, [shooter] { shooter->start(450); });
+#endif
+	return app.exec();
+}

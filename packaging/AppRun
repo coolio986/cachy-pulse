@@ -1,0 +1,11 @@
+#!/bin/sh
+# Opens the window, or the terminal monitor for its options.
+here=$(dirname "$(readlink -f "$0")")
+if ! /sbin/ldconfig -p 2>/dev/null | grep -q 'libOpenGL\.so\.0'; then
+    export LD_LIBRARY_PATH="$here/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+case "${1:-}" in
+--terminal) shift; exec "$here/usr/bin/cachy-pulse" "$@" ;;
+--once | --record) exec "$here/usr/bin/cachy-pulse" "$@" ;;
+*) exec "$here/usr/bin/cachy-pulse-gui" "$@" ;;
+esac

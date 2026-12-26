@@ -1,0 +1,18 @@
+# Built by packaging/build.sh from the checked out source.
+pkgname=cachy-pulse
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="System monitor for temperatures, load, processes and history"
+arch=(x86_64)
+url="https://github.com/coolio986/cachy-pulse"
+license=(MIT GPL-2.0-or-later)
+depends=(qt6-base)
+optdepends=('openssh: watch other PCs'
+            'qt6-svg: window icon'
+            'qt6-wayland: native Wayland window'
+            'python: pump plugin service'
+            'dkms: build the pump plugin driver')
+options=(!debug)
+
+build() { cd "$CACHY_PULSE_SOURCE" && make clean && make; }
+package() { cd "$CACHY_PULSE_SOURCE" && make install PREFIX=/usr DESTDIR="$pkgdir"; }

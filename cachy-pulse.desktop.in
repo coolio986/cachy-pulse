@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cachy Pulse
+GenericName=System Monitor
+Comment=Watch temperatures, processor, graphics, memory, disks, network and processes, with alerts and a crash-safe recorder
+Icon=cachy-pulse
+Categories=System;Monitor;
+Keywords=CPU;GPU;temperature;sensors;performance;memory;processes;diagnostics;monitor;
+Terminal=false

@@ -1,0 +1,91 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends g++ make pkg-config qt6-base-dev
+      - run: make -j4
+      - run: python3 test.py
+      - run: python3 agent-test.py
+      - run: python3 plugins/pump/test.py
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { format: deb, image: "debian:12" }
+          - { format: rpm, image: "fedora:43" }
+          - { format: arch, image: "archlinux:latest" }
+          - { format: appimage, image: "debian:12" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} sh -c "packaging/build.sh deps ${{ matrix.format }} && packaging/build.sh ${{ matrix.format }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.format }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Every package has to install and start on clean systems, older and newer than the one it was built on.
+  install:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { format: deb, image: "debian:12" }
+          - { format: deb, image: "debian:13" }
+          - { format: deb, image: "ubuntu:24.04" }
+          - { format: deb, image: "ubuntu:26.04" }
+          - { format: rpm, image: "fedora:43" }
+          - { format: rpm, image: "fedora:45" }
+          - { format: rpm, image: "opensuse/tumbleweed:latest" }
+          - { format: arch, image: "archlinux:latest" }
+          - { format: appimage, image: "debian:12" }
+          - { format: appimage, image: "ubuntu:26.04" }
+          - { format: appimage, image: "fedora:45" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.format }}
+          path: dist
+      - run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} packaging/smoke.sh ${{ matrix.format }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Cachy Pulse $(cat VERSION)" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

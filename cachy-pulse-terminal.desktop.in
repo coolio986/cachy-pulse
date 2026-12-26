@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cachy Pulse Terminal
+GenericName=System Monitor
+Comment=Monitor Linux system activity in Konsole
+Icon=cachy-pulse
+Categories=System;Monitor;
+Keywords=CPU;temperature;performance;memory;diagnostics;
+Terminal=false
+TryExec=konsole

@@ -1,0 +1,176 @@
+# Cachy Pulse
+
+Cachy Pulse monitors your Linux system from a desktop window or a terminal. The window can also watch other Linux PCs over SSH, one tab each. Both read procfs, sysfs and the installed NVIDIA driver library as your normal user. The optional flight recorder is the only part that runs in the background.
+
+![Overview page](docs/overview.png)
+
+## Install
+
+Download a package from [Releases](https://github.com/coolio986/cachy-pulse/releases). All are for 64-bit Intel and AMD PCs.
+
+| System | File | Command |
+| --- | --- | --- |
+| Debian 12+, Ubuntu 24.04+ | `.deb` | `sudo apt install ./cachy-pulse_*.deb` |
+| Fedora 43+ | `.rpm` | `sudo dnf install ./cachy-pulse-*.rpm` |
+| openSUSE Tumbleweed | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./cachy-pulse-*.rpm` |
+| Arch, CachyOS | `.pkg.tar.zst` | `sudo pacman -U ./cachy-pulse-*.pkg.tar.zst` |
+| Others with glibc 2.36+ | `.AppImage` | `chmod +x Cachy_Pulse-*.AppImage`, then run it |
+
+The packages declare what they need, and the AppImage brings its own Qt. Each one is installed and started on clean systems before a release. With the AppImage, use `--terminal` for the terminal monitor.
+
+## Build from source
+
+Use Make, C and C++17 compilers, pkg-config and the Qt 6 Widgets and Network development files (`qt6-base` on CachyOS, `qt6-base-dev` on Debian and Ubuntu, `qt6-qtbase-devel` on Fedora). Run these commands from the source directory as your regular user.
+
+```sh
+make
+make install
+```
+
+Open Plasma's application launcher and search for **Cachy Pulse** to open the desktop window or **Cachy Pulse Terminal** to open the terminal monitor in Konsole. You can also launch either executable directly.
+
+```sh
+~/.local/bin/cachy-pulse-gui
+~/.local/bin/cachy-pulse
+```
+
+For a terminal-only build, run `make cachy-pulse`. This target needs only Make, a C compiler and libc.
+
+## Desktop window
+
+The header applies to every page. Pick how much time the graphs show (one minute to one hour), how often readings are taken, and pause or resume. Hover any graph to read the values at that moment. The alert button shows how many rules are firing and opens the Alerts page.
+
+| Page | What it shows |
+| --- | --- |
+| Overview | CPU temperature and load, memory with cache and compressed swap, each logical CPU, graphics adapters, network, disk, pressure and the busiest programs |
+| Processor | Load of every logical CPU over time, present load and clock per CPU, time split between programs, kernel and I/O wait, clock speed and chiplet temperatures |
+| Graphics | Utilization, video memory, power, temperature, fan and clock per adapter, and GPU % and video memory by program |
+| Processes | Every process as a list, a parent and child tree or grouped by name, with a detail panel for the selected one |
+| Pressure | How long work was stalled for CPU, memory or disk, which service or application waited, the likely cause, and a log of past events |
+| Sensors | Every hardware sensor with its lowest and highest reading this session, the driver's limits and a trend |
+| Storage and network | Space per filesystem, and activity per physical disk and network interface |
+| Flight recorder | Control of the background recorder and a review of what each recording captured before it ended |
+| Alerts | Threshold rules, notification and tray options, and a log of what fired |
+| Plugins | Optional extras for particular hardware, with setup and removal |
+
+### Other PCs
+
+Each PC has a tab along the top. The open page stays the same when you change tabs, so PCs are easy to compare. Every connected PC keeps its own hour of history, alert limits and pressure log while you look at another. `○` marks a tab that is not connected and `▲` one with an alert.
+
+Choose **Add PC** and enter an address, a user and, if it is not one of the usual names, the private key file. Right-click a tab to reconnect, edit or remove it. Login is by SSH key only. If a key is not accepted yet, run `ssh-copy-id -i KEY.pub USER@ADDRESS` in a terminal.
+
+The readings come from `cachy-pulse-agent`, a small program without Qt that runs on the other PC as the user you log in with. The window offers to install it when it is missing or from another version. Installing copies its source to `~/.local/src/cachy-pulse-agent` there and builds `~/.local/bin/cachy-pulse-agent`, which needs `gcc` and no administrator rights. It opens no port, starts nothing at boot, and exits when the connection closes. After you change `sampler.h` or `wire.h`, install the agent again on each PC.
+
+- A PC that restarts is picked up again by itself, as long as its SSH service starts at boot (`systemctl is-enabled sshd`). No other service is needed there. Lost connections are retried without end, at most 30 seconds apart. A refused login is retried only if that PC had connected before, and ten times at most, to avoid lockouts.
+- Terminate, Force stop and Suspend act on the other PC and work for the login user's processes.
+- The flight recorder controls and shows this PC only.
+- Times on graphs are this PC's, taken when each reading arrives.
+- To remove the agent, delete those two paths on the other PC.
+
+### Plugins
+
+The **Plugins** page lists the optional extras, their state, and buttons to set them up or remove them. They come with every package but do nothing until you set them up. A PC without the right hardware or driver runs Cachy Pulse as usual.
+
+| Plugin | What it does | Needs |
+| --- | --- | --- |
+| [Pump](plugins/pump/README.md) | Sets the speed of the CPU cooler's pump header, fixed or by CPU temperature | An MSI board with a Nuvoton NCT6687D, `python3`, and either the `nct6687` driver or `dkms` with kernel headers to build it |
+
+A plugin is a shared library in `lib/cachy-pulse/plugins` with its setup files in `share/cachy-pulse/plugins`. One that is missing, broken or built for another version is skipped. To write one, see `plugin.h` and `plugins/pump`.
+
+### Processes
+
+Filter by name, PID or command line. Sort by any column. Tick **Only mine** to hide other users' processes and **Kernel threads** to include kernel threads. Select a process to see its owner, parent, running time, command line and its own CPU and memory graphs.
+
+**Terminate** asks the program to close. **Force stop** ends it at once without letting it save. **Suspend** freezes it until you choose **Resume**. Terminate and Force stop ask for confirmation first. These work on your own processes. The same actions are in the right-click menu, along with copying the PID or command line.
+
+### History of a selected period
+
+Drag across a load, pressure, temperature, memory or GPU graph, or click one moment on it. The History page opens with that period: averages and peaks, and the programs that ran then with their average and peak CPU, GPU and memory, including programs that have since exited. The view stands still while readings continue. Drag again on its graph to narrow the period, click a program to draw it on the graph, or switch to another graph for the same period.
+
+History reaches back 3,600 readings, one hour at one reading per second. It is held in memory and is gone when Cachy Pulse quits. Idle programs using under 150 MiB are left out. For CPU, 100 % is one logical CPU.
+
+### Pressure
+
+Pressure is the share of time in which some work was ready but had to wait. High CPU pressure does not always mean the machine is full: a service with its own CPU limit is paused when it reaches that limit, and the kernel counts the pause as pressure even while other CPUs sit idle. The page tells these cases apart from the kernel's per-service counters. **Held at limit** shows how often a limit paused the group.
+
+An event is logged when the ten second average reaches 10 % and closes below 5 %, with the cause at its peak. Events are kept in `pressure-events.tsv` beside the recordings. They are only logged while Cachy Pulse is running, so turn on **Keep running in the tray** to catch everything. The flight recorder also writes the most stalled group for each kind on every line.
+
+The **CPU wait** column under Processes shows how long each program's threads queued for a CPU.
+
+### Alerts and tray
+
+Each rule has a switch and a limit. A rule fires after three samples in a row beyond its limit and clears after three samples back within it, so a single spike stays quiet. Firing raises a desktop notification and adds a line to the event log. Limits and switches are remembered.
+
+The tray icon shows the CPU temperature. Click it to show or hide the window. Turn on **Keep running in the tray when the window is closed** to keep alerts active after closing the window. Quit from the tray menu or with Ctrl+Q.
+
+### Keyboard
+
+| Key | Action |
+| --- | --- |
+| Ctrl+1 to Ctrl+9, Ctrl+0 | Open a page |
+| Esc | Leave History and return to the graph you came from |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next or previous PC |
+| Ctrl+F | Jump to the process filter |
+| Ctrl+P | Pause or resume |
+| Ctrl+Q | Quit |
+
+## Flight recorder
+
+The recorder writes one line of readings per second to a CSV file and forces each line through to the drive before continuing. After a freeze or hard reset, the last line on disk is at most one second older than the failure.
+
+Start it from the **Flight recorder** page. **Start recording** runs it now. **Record whenever I am logged in** also starts it at every login. Both use a systemd user service, `cachy-pulse-recorder.service`, which the page writes to `~/.config/systemd/user` the first time you use it. The recorder keeps running after you close the window.
+
+The page lists recordings newest first and says how each ended. **Cut off, no clean shutdown** marks a file that has no end marker and comes from an earlier boot: the machine went down while it was being written. Select a recording to see its last sample, the highest readings of its final minute and graphs of its final fifteen minutes. Where the kernel reports why the previous boot ended, that line appears on the page too.
+
+Files are in `~/.local/state/cachy-pulse` (or `$XDG_STATE_HOME/cachy-pulse`). A new file starts after 24 hours of samples, and the 30 most recent files are kept. Each line holds the time, CPU and memory module temperatures, load, memory, pressure, each adapter's temperature, load, power and video memory, network and disk rates, and the busiest program by CPU and by memory.
+
+Forcing every sample to the drive causes a small, steady amount of writing. Leave the recorder off when you are not chasing a fault.
+
+You can also run the recorder by hand.
+
+```sh
+cachy-pulse --record                     # default folder, one sample per second
+cachy-pulse --record --dir DIR --interval 5
+```
+
+## Terminal controls
+
+| Key | Action |
+| --- | --- |
+| P | Switch between the overview and process list |
+| M | Sort processes by CPU usage or resident memory |
+| Space | Pause or resume |
+| + / − | Change the refresh interval |
+| Q | Quit |
+
+Use `cachy-pulse --once` to print a snapshot.
+
+## Reading the monitor
+
+- CPU temperature uses the control sensor (Tctl) where available. CCD1 and CCD2 report individual chiplet temperatures. Peak tracks the highest sampled CPU temperature in this session.
+- CPU busy is averaged across logical CPUs. In the process view, 100% represents one busy logical CPU. Memory per process is resident memory, which includes shared pages and can count the same memory in several processes.
+- Memory in use subtracts the kernel's available memory estimate from total memory. Cache is memory the kernel can reclaim. Where swap lives on compressed RAM, the Memory card shows the compression ratio.
+- Pressure reports Linux pressure stall averages over ten seconds: the share of time at least one task waited for CPU, memory or I/O.
+- Network and disk totals cover physical devices. Virtual interfaces, loopback and compressed RAM disks are excluded. Per-process disk rates are readable only for your own processes.
+- Graphics readings come from Linux hwmon and DRM. For NVIDIA, Cachy Pulse loads the installed driver's management library for utilization, video memory, power, fan, and GPU % and video memory per program. For AMD and Intel adapters the per-program figures come from the kernel and cover only your own programs. GPU % per program is a five second average, because the driver reports short samples in which programs take turns. Set `CACHY_PULSE_NO_NVML=1` to use Linux counters alone. Missing readings show a dash.
+- Temperature and percentage graphs use fixed scales of 0–100. Rate, power and clock graphs scale to the highest value in view. A status word and triangle mark readings beyond a limit, so colour is never the only cue.
+
+## Test
+
+`make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
+
+```sh
+make check
+```
+
+## Rebuild or remove
+
+Run `make install` in this folder to rebuild and reinstall after editing the source. To uninstall, remove any plugin on the Plugins page, then stop the recorder from its page (or run `systemctl --user disable --now cachy-pulse-recorder.service` and delete that unit from `~/.config/systemd/user`), remove both executables from `~/.local/bin`, the folders `~/.local/lib/cachy-pulse`, `~/.local/share/cachy-pulse` `~/.local/share/cachy-pulse-agent` and the two entries `cachy-pulse.desktop` and `cachy-pulse-terminal.desktop` from `~/.local/share/applications`. Recordings stay in `~/.local/state/cachy-pulse` until you delete them.
+
+## Release
+
+GitHub Actions builds every package on each push (`.github/workflows/build.yml`). To publish a release, set the number in `VERSION`, commit, then push a tag such as `v1.0.1`.
+
+## License
+
+MIT, see `LICENSE`. The kernel driver in `plugins/pump/driver` is by its own authors under GPL-2.0-or-later.

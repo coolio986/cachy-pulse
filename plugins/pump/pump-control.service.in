@@ -1,0 +1,19 @@
+[Unit]
+Description=Pump header speed control
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=/usr/local/bin/pump-control daemon
+Environment=PUMP_UID=@UID@
+RuntimeDirectory=pump-control
+StateDirectory=pump-control
+Restart=always
+RestartSec=2
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

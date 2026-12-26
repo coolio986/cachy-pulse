@@ -1,0 +1,14 @@
+*.o
+*.so
+/cachy-pulse
+/cachy-pulse-gui
+/cachy-pulse-agent
+/gui-test
+/shots/
+/dist/
+/build/
+__pycache__/
+/measure.py
+/measurement.txt
+/dashboard.png
+/tasks.png
