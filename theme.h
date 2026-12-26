@@ -113,6 +113,9 @@ inline const char* stylesheet = R"(
  QPushButton#add {border:0;background:transparent;color:#9aa7b8;padding:7px 10px;}
  QPushButton#add:hover {color:#edf1f7;background:#151b25;}
  QTabWidget::pane {border:0;}
+ QRadioButton::indicator {width:12px;height:12px;border-radius:7px;border:1px solid #6b7789;background:#171d28;}
+ QRadioButton::indicator:hover {border-color:#55dec7;}
+ QRadioButton::indicator:checked {border:4px solid #55dec7;width:6px;height:6px;background:#0d1219;}
  QTabBar {background:transparent;}
  QTabBar::tab {background:transparent;border:0;border-bottom:2px solid transparent;padding:7px 14px;margin-right:4px;font-size:14px;}
  QTabBar::tab:hover {background:#151b25;}

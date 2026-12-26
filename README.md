@@ -56,11 +56,14 @@ The header applies to every page. Pick how much time the graphs show (one minute
 
 Each PC has a tab along the top. The open page stays the same when you change tabs, so PCs are easy to compare. Every connected PC keeps its own hour of history, alert limits and pressure log while you look at another. `○` marks a tab that is not connected and `▲` one with an alert.
 
-Choose **Add PC** and enter an address and a user. If that PC is not set up yet, its tab offers **Set up this PC**, which takes you through it:
+**Add PC** opens a wizard. It explains what will happen before anything does, and changes nothing on either PC until its last step:
 
-1. **Identity.** You compare the other PC's fingerprint with the one shown on its own screen. Nothing is sent before you confirm it.
-2. **Login.** Your usual SSH key is used if that PC accepts it. Otherwise you type that user's password once.
-3. **Install.** The agent, a small program without Qt, goes to `~/.local/bin/cachy-pulse-agent` there. It is built on the spot if that PC has a C compiler, and copied ready-made if not. No administrator rights are used.
+1. **Which PC.** Its address and a user there, with help for finding the address and starting its SSH server.
+2. **Check.** Tests the connection without sending a password, and says what to do if something is in the way.
+3. **Permissions.** You choose whether this PC may also end programs there, and see every file that will be added.
+4. **Install.** You compare the other PC's fingerprint with the one on its own screen, then log in with your usual SSH key or that user's password. The agent, a small program without Qt, goes to `~/.local/bin/cachy-pulse-agent` there. It is built on the spot if that PC has a C compiler, and copied ready-made if not. The new key is then tested.
+
+The other PC does not need Cachy Pulse itself, and no administrator rights are used. Choose **Set it up manually** in the wizard to enter the address, user and an SSH key file of your own.
 
 The other PC needs a running SSH server and `tar`. Right-click a tab to reconnect, edit or remove it, or to remove it and uninstall the agent and its key there.
 
@@ -73,7 +76,7 @@ How this is kept safe:
 - The agent opens no port, starts nothing at boot, runs as the login user and exits when the connection closes. Use an ordinary user, not root.
 - Keep SSH on your own network or VPN. Cachy Pulse never needs its port forwarded on a router.
 
-PCs that you added with a key of your own keep working. That key usually allows a full login. To switch such a PC to a restricted one, remove its tab, add it again without a key file and choose **Set up this PC** if it is offered.
+PCs that you added with a key of your own keep working. That key usually allows a full login. To switch such a PC to a restricted one, remove its tab and add it again with the wizard.
 
 - A PC that restarts is picked up again by itself, as long as its SSH service starts at boot (`systemctl is-enabled sshd`). No other service is needed there. Lost connections are retried without end, at most 30 seconds apart. A refused login is retried only if that PC had connected before, and ten times at most, to avoid lockouts.
 - Terminate, Force stop and Suspend act on the other PC and work for the login user's processes.
@@ -171,7 +174,7 @@ Use `cachy-pulse --once` to print a snapshot.
 
 ## Test
 
-`./remote-test.sh debian:13` sets up a throwaway SSH server in Docker and checks what the restricted key can and cannot do. `make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
+`wizard-test.sh` clicks through the Add PC wizard in a container. `./remote-test.sh debian:13` sets up a throwaway SSH server in Docker and checks what the restricted key can and cannot do. `make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
 
 ```sh
 make check

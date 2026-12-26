@@ -225,11 +225,8 @@ protected:
 public:
     PumpPage() {
         setObjectName("page");
-        // Fusion's own radio marks and slider handle vanish on the dark card.
-        setStyleSheet("QRadioButton::indicator {width:12px;height:12px;border-radius:7px;border:1px solid #6b7789;background:#171d28;}"
-                      "QRadioButton::indicator:hover {border-color:#55dec7;}"
-                      "QRadioButton::indicator:checked {border:4px solid #55dec7;width:6px;height:6px;background:#0d1219;}"
-                      "QSlider::groove:horizontal {height:4px;border-radius:2px;background:#242d3a;}"
+        // Fusion's own slider handle vanishes on the dark card.
+        setStyleSheet("QSlider::groove:horizontal {height:4px;border-radius:2px;background:#242d3a;}"
                       "QSlider::sub-page:horizontal {border-radius:2px;background:#55dec7;}"
                       "QSlider::handle:horizontal {width:14px;margin:-5px 0;border-radius:7px;background:#55dec7;}"
                       "QSlider::sub-page:horizontal:disabled, QSlider::handle:horizontal:disabled {background:#3d4859;}"

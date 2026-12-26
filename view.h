@@ -113,7 +113,7 @@ class AddressDialog : public QDialog {
 
 public:
 	explicit AddressDialog(QWidget* parent, const Address& a = {}) : QDialog(parent) {
-		setWindowTitle(a.host.isEmpty() ? "Add a PC" : "Edit " + a.title());
+		setWindowTitle(a.host.isEmpty() ? "Add a PC manually" : "Edit " + a.title());
 		auto form = new QFormLayout(this);
 		form->setContentsMargins(18, 16, 18, 16);
 		form->setVerticalSpacing(10);
@@ -139,7 +139,7 @@ public:
 		form->addRow("Address", host);
 		form->addRow("User", user);
 		form->addRow("Private key file", row);
-		auto hint = label("If that PC is not set up yet, Cachy Pulse guides you through it next.", "dim");
+		auto hint = label("Uses the agent that is installed there. If it is missing, the PC's tab offers to set it up.", "dim");
 		form->addRow(hint);
 		auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
 		form->addRow(buttons);
@@ -233,10 +233,7 @@ public:
 		output->clear();
 		job = setup::start(this, pc.address, false, control->isChecked(), [this](int code, const QString& said) {
 			job = nullptr;
-			output->setText(!code ? QString()
-			                : said.contains("Host key verification failed") ? QString("Stopped: the identity was not confirmed. Nothing was changed.")
-			                : said.contains("Permission denied") ? QString("The login was refused. Nothing was changed. That PC may not accept passwords over SSH; then add your own key there first.")
-			                                                     : "Setting up failed:\n" + said);
+			output->setText(code ? setup::explain(said) : QString());
 			if (!code) {
 				pc.address.key = setup::keyFile();
 				if (moved)

@@ -54,6 +54,10 @@ public:
 		box->addWidget(buttons);
 	}
 	int ask() {
+#ifdef PULSE_TEST
+		if (qEnvironmentVariableIsSet("PULSE_TEST_SECRET")) // wizard-test.sh answers in place of a person.
+			return std::puts(answer ? qgetenv("PULSE_TEST_SECRET").constData() : "yes") < 0 || std::fflush(stdout);
+#endif
 		if (exec() != Accepted)
 			return 1;
 		const QByteArray said = (answer ? answer->text().toUtf8() : QByteArray("yes")) + "\n";
@@ -77,6 +81,14 @@ inline QString makeKey() {
 	QProcess p;
 	p.start("ssh-keygen", {"-q", "-t", "ed25519", "-N", "", "-C", "cachy-pulse", "-f", file});
 	return p.waitForFinished(10000) && p.exitStatus() == QProcess::NormalExit && !p.exitCode() ? QString() : QString("ssh-keygen could not make a key.");
+}
+// What went wrong, for the user
+inline QString explain(const QString& said) {
+	if (said.contains("Host key verification failed"))
+		return "Stopped: the identity was not confirmed. Nothing was changed on the other PC.";
+	if (said.contains("Permission denied"))
+		return "The login was refused, so nothing was changed on the other PC. Check the user name and password. If that PC accepts only SSH keys, allow yours there first.";
+	return said.isEmpty() ? QString("The connection ended early.") : said;
 }
 // Logs in with whatever the user has there, a key or a password, and runs agent-install.sh.
 inline QProcess* start(QObject* parent, const Address& address, bool removing, bool control, std::function<void(int, QString)> done) {

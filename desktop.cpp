@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "view.h"
+#include "wizard.h"
 
 namespace {
 // Fusion with a check box that stays visible on the dark cards.
@@ -106,6 +107,33 @@ int main(int argc, char** argv) {
 	if (asking)
 		return Question(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString()).ask();
 	QSettings settings;
+
+#ifdef PULSE_TEST
+	// Clicks through the wizard against a real SSH server, see wizard-test.sh.
+	if (qEnvironmentVariableIsSet("PULSE_TEST_WIZARD")) {
+		AddWizard w(nullptr);
+		w.host->setText(qEnvironmentVariable("PULSE_TEST_WIZARD").section(',', 0, 0));
+		w.user->setText(qEnvironmentVariable("PULSE_TEST_WIZARD").section(',', 1, 1));
+		QTimer click;
+		int last = -1;
+		QObject::connect(&click, &QTimer::timeout, [&] {
+			if (w.busy())
+				return;
+			// A step that did not lead on is where it ends.
+			if (w.step() == last || w.done) {
+				std::puts(w.said().toUtf8().constData());
+				return app.exit(w.done ? 0 : 1);
+			}
+			last = w.step();
+			if (last == AddWizard::Check && !w.ready)
+				return;
+			w.next->click();
+		});
+		w.show();
+		click.start(100);
+		return app.exec();
+	}
+#endif
 
 	pulse_init();
 	pulse_tick(1);
@@ -429,10 +457,17 @@ int main(int argc, char** argv) {
 	QObject::connect(alarm, &QPushButton::clicked, [&] { open(View::AlertsPage); });
 	QObject::connect(bar, &QTabBar::currentChanged, choose);
 	QObject::connect(add, &QPushButton::clicked, [&] {
-		AddressDialog ask(&win);
-		if (ask.exec() != QDialog::Accepted)
+		AddWizard wizard(&win);
+		if (wizard.exec() != QDialog::Accepted)
 			return;
-		attach(ask.address());
+		Address address = wizard.result();
+		if (wizard.manual) {
+			AddressDialog ask(&win);
+			if (ask.exec() != QDialog::Accepted)
+				return;
+			address = ask.address();
+		}
+		attach(address);
 		store();
 		bar->setCurrentIndex(int(pcs.size()) - 1);
 	});
@@ -586,6 +621,15 @@ int main(int argc, char** argv) {
 		options.grab().save(QString("shots/%1.png").arg(i ? "39-plugins" : "38-settings"));
 	}
 	options.close();
+	{
+		AddWizard w(&win);
+		w.host->setText("office-pc");
+		w.user->setText("sam");
+		for (int i = 0; i < AddWizard::Steps; i++) {
+			w.goTo(AddWizard::Step(i));
+			w.grab().save(QString("shots/6%1-wizard.png").arg(i));
+		}
+	}
 	win.resize(1360, 900);
 	for (auto& t : pcs)
 		t->pc->store.window = 20;
