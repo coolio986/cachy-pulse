@@ -22,6 +22,7 @@ static Known* known; // Programs whose command line was sent, sorted by PID.
 static int nknown;
 static int users[256], nusers;
 static int every = 1, level = 1, paused;
+static int read_only; // Set by the key that started it, see agent-setup.sh. The window cannot change it.
 
 static void put(const void* data, size_t n) {
 	if (n && fwrite(data, 1, n, stdout) != n)
@@ -96,7 +97,9 @@ static void send_sample(void) {
 }
 static void send_signal(int pid, unsigned long long start, int sig) {
 	int32_t result = EINVAL;
-	if (pid > 1 && (sig == SIGTERM || sig == SIGKILL || sig == SIGSTOP || sig == SIGCONT))
+	if (read_only)
+		result = EPERM;
+	else if (pid > 1 && (sig == SIGTERM || sig == SIGKILL || sig == SIGSTOP || sig == SIGCONT))
 		result = !start || pulse_proc_start(pid) != start ? -1 : kill(pid, sig) ? errno : 0;
 	head(WIRE_SIGNALLED, sizeof result);
 	put(&result, sizeof result);
@@ -119,8 +122,9 @@ static void reading(void) {
 	send_sample();
 }
 int main(int argc, char** argv) {
-	if (argc > 1 || isatty(1)) {
-		fprintf(stderr, "%s sends readings to a Cachy Pulse window. It is started over SSH and takes no options.\n", argv[0]);
+	read_only = argc == 2 && !strcmp(argv[1], "--read-only");
+	if (argc > 1 + read_only || isatty(1)) {
+		fprintf(stderr, "%s [--read-only] sends readings to a Cachy Pulse window. It is started over SSH.\n", argv[0]);
 		return 2;
 	}
 	static char buffer[1 << 18];

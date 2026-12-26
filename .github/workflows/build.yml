@@ -23,6 +23,19 @@ jobs:
       - run: python3 agent-test.py
       - run: python3 plugins/pump/test.py
 
+  # Setting up another PC, with and without a compiler there, and the limits of the key it leaves behind.
+  remote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ["debian:13", "ubuntu:24.04 with-compiler"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make cachy-pulse-agent
+      - run: ./remote-test.sh ${{ matrix.target }}
+
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -73,7 +86,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, install]
+    needs: [test, remote, install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

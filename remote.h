@@ -16,10 +16,14 @@ struct Address {
 		static const QRegularExpression safe("^[A-Za-z0-9_][A-Za-z0-9_.:%-]*$");
 		return safe.match(host).hasMatch() && (user.isEmpty() || safe.match(user).hasMatch());
 	}
-	QStringList ssh() const {
-		QStringList a = {"-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+	// The guided setup may ask for a password or to confirm the identity. Readings never do.
+	QStringList ssh(bool ask = false) const {
+		QStringList a = {"-T", "-C", "-o", ask ? "BatchMode=no" : "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
 		                 "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"};
-		if (!key.isEmpty())
+		if (ask)
+			a << "-o" << "StrictHostKeyChecking=ask" << "-o" << "NumberOfPasswordPrompts=1" << "-o" << "ControlPath=none";
+		// The key made for Cachy Pulse can only start the agent, so the setup logs in another way.
+		if (!key.isEmpty() && !(ask && key.endsWith("/cachy_pulse_ed25519")))
 			a << "-i" << key << "-o" << "IdentitiesOnly=yes";
 		if (!user.isEmpty())
 			a << "-l" << user;
@@ -54,7 +58,7 @@ struct Address {
 class Remote : public Machine {
 public:
 	enum State { Connecting, Live, Offline };
-	enum Problem { None, Login, HostKey, NoAgent, OldAgent, Network };
+	enum Problem { None, Login, HostKey, Changed, NoAgent, OldAgent, Network };
 
 private:
 	Pulse reading{};
@@ -265,8 +269,10 @@ private:
 		if (text.contains("Permission denied"))
 			return fail(Login, "The login was refused. This PC's key is not accepted for that user.");
 		if (text.contains("Host key verification failed") || text.contains("HOST IDENTIFICATION HAS CHANGED"))
-			return fail(HostKey, text.contains("HAS CHANGED") ? "That PC's identity is not the one seen before. Find out why before you connect."
+			return fail(text.contains("HAS CHANGED") ? Changed : HostKey, text.contains("HAS CHANGED") ? "That PC's identity is not the one seen before. Find out why before you connect."
 			                                                  : "That PC's identity has not been confirmed yet.");
+		if (text.contains("Connection refused") && !known)
+			return fail(Network, "That PC answers, but its SSH server is not running.");
 		if (code == 127 || text.contains("No such file") || text.contains("Unknown command") || text.contains("not found"))
 			return fail(NoAgent, "The login works, but the agent is not installed there yet.");
 		fail(Network, text.isEmpty() ? QString("The connection ended.") : text.section('\n', -1).left(300));

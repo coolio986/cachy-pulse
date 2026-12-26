@@ -76,6 +76,7 @@ struct Tab {
 int main(int argc, char** argv) {
 	QApplication app(argc, argv);
 	app.setApplicationName("Cachy Pulse");
+	const bool asking = qEnvironmentVariableIsSet(PULSE_ASKPASS); // Started by ssh, see setup.h
 #ifdef PULSE_TEST
 	app.setOrganizationName("cachy-pulse-test");
 	QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QDir::currentPath() + "/shots/settings");
@@ -101,6 +102,8 @@ int main(int argc, char** argv) {
 	dark.setColor(QPalette::Disabled, QPalette::ButtonText, ui::ink3);
 	app.setPalette(dark);
 	app.setStyleSheet(ui::stylesheet);
+	if (asking)
+		return Question(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString()).ask();
 	QSettings settings;
 
 	pulse_init();
@@ -323,6 +326,7 @@ int main(int argc, char** argv) {
 		delete t.view;
 		t.view = nullptr;
 	};
+	std::function<void()> remember; // Saves the list of PCs
 	auto attach = [&](const Address& address) {
 		auto made = std::make_unique<Tab>();
 		Tab* t = made.get();
@@ -331,6 +335,7 @@ int main(int argc, char** argv) {
 		t->pc->store.window = windows[std::max(0, range->currentIndex())];
 		t->holder = new QStackedWidget;
 		t->holder->addWidget(t->waiting = new Waiting(*t->remote));
+		t->waiting->moved = [&] { remember(); };
 		stack->addWidget(t->holder);
 		pcs.push_back(std::move(made));
 		bar->addTab(t->pc->name);
@@ -365,6 +370,7 @@ int main(int argc, char** argv) {
 				list.push_back(t->remote->address);
 		Address::save(settings, list);
 	};
+	remember = store;
 	auto detach = [&](int i) {
 		Tab* t = pcs[i].get();
 		demolish(*t);
@@ -424,7 +430,7 @@ int main(int argc, char** argv) {
 			return;
 		Tab* const t = pcs[i].get();
 		QMenu m(&win);
-		auto again = m.addAction("Reconnect"), edit = m.addAction("Edit"), remove = m.addAction("Remove");
+		auto again = m.addAction("Reconnect"), edit = m.addAction("Edit"), remove = m.addAction("Remove"), uninstall = m.addAction("Remove, and uninstall there");
 		auto chosen = m.exec(bar->mapToGlobal(at));
 		if (chosen == again)
 			t->remote->start();
@@ -438,6 +444,21 @@ int main(int argc, char** argv) {
 			store();
 			bar->setCurrentIndex(int(pcs.size()) - 1);
 			choose(bar->currentIndex());
+		} else if (chosen == uninstall) {
+			const QString name = t->pc->name, host = t->remote->address.host;
+			setup::start(&win, t->remote->address, true, false, [&, name, host, t](int code, const QString& said) {
+				if (code) {
+					QMessageBox::warning(&win, "Cachy Pulse", QString("%1 stays in the list, because uninstalling there failed:\n\n%2").arg(name, said));
+					return;
+				}
+				for (int k = 1; k < int(pcs.size()); k++) // The tabs may have changed meanwhile.
+					if (pcs[k].get() == t && t->remote->address.host == host) {
+						detach(k);
+						store();
+						choose(bar->currentIndex());
+						break;
+					}
+			});
 		} else if (chosen == remove) {
 			detach(i);
 			store();
@@ -540,6 +561,14 @@ int main(int argc, char** argv) {
 #ifdef PULSE_TEST
 	// Render every page off screen. Samples arrive quickly so the graphs have something to show.
 	QDir().mkpath("shots");
+	qputenv(PULSE_ASKPASS, "office-pc");
+	for (auto [file, prompt] : {std::pair("50-identity", "The authenticity of host 'office-pc (10.0.0.5)' can't be established.\nED25519 key fingerprint is: SHA256:q2V0dXBleGFtcGxlZmluZ2VycHJpbnQxMjM0NTY3ODkwYWI\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "),
+	                            std::pair("51-password", "user@office-pc's password: ")}) {
+		Question q(prompt);
+		q.adjustSize();
+		q.grab().save(QString("shots/%1.png").arg(file));
+	}
+	qunsetenv(PULSE_ASKPASS);
 	win.resize(1360, 900);
 	for (auto& t : pcs)
 		t->pc->store.window = 20;

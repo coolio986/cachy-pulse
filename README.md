@@ -57,15 +57,29 @@ The header applies to every page. Pick how much time the graphs show (one minute
 
 Each PC has a tab along the top. The open page stays the same when you change tabs, so PCs are easy to compare. Every connected PC keeps its own hour of history, alert limits and pressure log while you look at another. `○` marks a tab that is not connected and `▲` one with an alert.
 
-Choose **Add PC** and enter an address, a user and, if it is not one of the usual names, the private key file. Right-click a tab to reconnect, edit or remove it. Login is by SSH key only. If a key is not accepted yet, run `ssh-copy-id -i KEY.pub USER@ADDRESS` in a terminal.
+Choose **Add PC** and enter an address and a user. If that PC is not set up yet, its tab offers **Set up this PC**, which takes you through it:
 
-The readings come from `cachy-pulse-agent`, a small program without Qt that runs on the other PC as the user you log in with. The window offers to install it when it is missing or from another version. Installing copies its source to `~/.local/src/cachy-pulse-agent` there and builds `~/.local/bin/cachy-pulse-agent`, which needs `gcc` and no administrator rights. It opens no port, starts nothing at boot, and exits when the connection closes. After you change `sampler.h` or `wire.h`, install the agent again on each PC.
+1. **Identity.** You compare the other PC's fingerprint with the one shown on its own screen. Nothing is sent before you confirm it.
+2. **Login.** Your usual SSH key is used if that PC accepts it. Otherwise you type that user's password once.
+3. **Install.** The agent, a small program without Qt, goes to `~/.local/bin/cachy-pulse-agent` there. It is built on the spot if that PC has a C compiler, and copied ready-made if not. No administrator rights are used.
+
+The other PC needs a running SSH server and `tar`. Right-click a tab to reconnect, edit or remove it, or to remove it and uninstall the agent and its key there.
+
+How this is kept safe:
+
+- Passwords go straight to `ssh` and are never saved or logged.
+- Setup makes a key of its own, `~/.ssh/cachy_pulse_ed25519`. The other PC accepts it for starting the agent and nothing else: no shell, files, terminal or forwarding. Whoever steals it can see that PC's readings, including the command lines of its programs, but cannot take the PC over.
+- Unless you tick the box during setup, the other PC also refuses to end or suspend programs. To change this later, uninstall there and set it up again.
+- A PC whose identity has changed is not connected to, and no button skips that.
+- The agent opens no port, starts nothing at boot, runs as the login user and exits when the connection closes. Use an ordinary user, not root.
+- Keep SSH on your own network or VPN. Cachy Pulse never needs its port forwarded on a router.
+
+PCs that you added with a key of your own keep working. That key usually allows a full login. To switch such a PC to a restricted one, remove its tab, add it again without a key file and choose **Set up this PC** if it is offered.
 
 - A PC that restarts is picked up again by itself, as long as its SSH service starts at boot (`systemctl is-enabled sshd`). No other service is needed there. Lost connections are retried without end, at most 30 seconds apart. A refused login is retried only if that PC had connected before, and ten times at most, to avoid lockouts.
 - Terminate, Force stop and Suspend act on the other PC and work for the login user's processes.
 - The flight recorder controls and shows this PC only.
 - Times on graphs are this PC's, taken when each reading arrives.
-- To remove the agent, delete those two paths on the other PC.
 
 ### Plugins
 
@@ -157,7 +171,7 @@ Use `cachy-pulse --once` to print a snapshot.
 
 ## Test
 
-`make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
+`./remote-test.sh debian:13` sets up a throwaway SSH server in Docker and checks what the restricted key can and cannot do. `make check-pump` tests the pump plugin on a simulated board. `make check` drives the terminal monitor through its keys in a pseudo-terminal, checks the agent's readings and signals, records for a few seconds, then renders every page of the desktop window without a display into `shots/*.png` so you can look at them.
 
 ```sh
 make check

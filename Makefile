@@ -12,9 +12,9 @@ DATADIR = $(PREFIX)/share
 PUMP = $(DESTDIR)$(DATADIR)/cachy-pulse/plugins/pump
 APPS = $(DESTDIR)$(DATADIR)/applications
 HEADERS = theme.h history.h widgets.h overview.h processor.h graphics.h processes.h sensors.h \
-          system.h plugins.h stalls.h past.h flight.h alerts.h remote.h view.h wire.h plugin.h
-AGENT = agent.c sampler.c pressure.c sampler.h wire.h agent-install.sh
-SOURCES = test.py agent-test.py pulse.c agent.c agent-install.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \
+          system.h plugins.h stalls.h past.h flight.h alerts.h remote.h setup.h view.h wire.h plugin.h
+AGENT = agent.c sampler.c pressure.c sampler.h wire.h agent-install.sh agent-setup.sh cachy-pulse-agent
+SOURCES = test.py agent-test.py pulse.c agent.c agent-install.sh agent-setup.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \
           cachy-pulse.desktop.in cachy-pulse-terminal.desktop.in
 
 .PHONY: all install clean check check-pump
@@ -32,7 +32,7 @@ pressure.o: pressure.c sampler.h
 cachy-pulse: pulse.c sampler.o recorder.o pressure.o sampler.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ pulse.c sampler.o recorder.o pressure.o $(LDLIBS) -lm
 
-# Runs on the PCs that are watched. Built there by agent-install.sh. The local copy is for the test.
+# Runs on the PCs that are watched. agent-setup.sh builds it there, or uses this copy where there is no compiler.
 cachy-pulse-agent: agent.c wire.h sampler.o pressure.o sampler.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ agent.c sampler.o pressure.o $(LDLIBS) -lm
 

@@ -10,6 +10,7 @@
 #include "processor.h"
 #include "remote.h"
 #include "sensors.h"
+#include "setup.h"
 #include "stalls.h"
 #include "system.h"
 
@@ -132,7 +133,7 @@ public:
 		user->setText(a.user);
 		user->setPlaceholderText("Same as here");
 		key->setText(a.key);
-		key->setPlaceholderText("Usual SSH keys");
+		key->setPlaceholderText("Leave empty, setup makes one");
 		key->setMinimumWidth(320);
 		auto browse = new QPushButton("Browse");
 		connect(browse, &QPushButton::clicked, this, [this] {
@@ -147,7 +148,7 @@ public:
 		form->addRow("Address", host);
 		form->addRow("User", user);
 		form->addRow("Private key file", row);
-		auto hint = label("Logs in over SSH with a key. Passwords are not supported.", "dim");
+		auto hint = label("If that PC is not set up yet, Cachy Pulse guides you through it next.", "dim");
 		form->addRow(hint);
 		auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
 		form->addRow(buttons);
@@ -168,10 +169,13 @@ public:
 class Waiting : public QWidget {
 	Remote& pc;
 	QLabel *heading = label("", "tile"), *text = label(), *hint = label("", "dim"), *output = label("", "dim");
-	QPushButton *retry = new QPushButton("Try again"), *install = new QPushButton("Install agent");
-	QProcess* setup = nullptr;
+	QCheckBox* control = new QCheckBox("Also allow ending and suspending that user's programs from here");
+	QPushButton *retry = new QPushButton("Try again"), *install = new QPushButton("Set up this PC");
+	QProcess* job = nullptr;
 
 public:
+	std::function<void()> moved; // The address now uses another key
+
 	explicit Waiting(Remote& pc) : pc(pc) {
 		setObjectName("page");
 		auto outer = new QVBoxLayout(this);
@@ -184,66 +188,72 @@ public:
 			l->setTextInteractionFlags(Qt::TextSelectableByMouse);
 			card->body->addWidget(l);
 		}
+		card->body->addWidget(control);
 		auto row = new QHBoxLayout;
-		row->addWidget(retry);
 		row->addWidget(install);
+		row->addWidget(retry);
 		row->addStretch();
 		card->body->addLayout(row);
 		outer->addWidget(card);
 		outer->addStretch();
-		connect(retry, &QPushButton::clicked, this, [this] { this->pc.start(); });
+		connect(retry, &QPushButton::clicked, this, [this] {
+			output->clear();
+			this->pc.start();
+		});
 		connect(install, &QPushButton::clicked, this, [this] { build(); });
 	}
 	~Waiting() {
-		if (setup) {
-			setup->disconnect();
-			setup->kill();
-			setup->waitForFinished(500);
+		if (job) {
+			job->disconnect();
+			job->kill();
+			job->waitForFinished(500);
 		}
 	}
 	void refresh() {
 		const bool offline = pc.state == Remote::Offline;
-		heading->setText(setup ? "Installing the agent" : offline ? "Not connected" : "Connecting");
-		text->setText(setup ? QString("Copying its source and building it there.") : pc.message);
-		const QString at = (pc.address.user.isEmpty() ? QString() : pc.address.user + "@") + pc.address.host;
+		// A PC whose identity changed is never set up from here: that is what an attack looks like.
+		const bool can = offline && !job && (pc.problem == Remote::Login || pc.problem == Remote::HostKey || pc.problem == Remote::NoAgent || pc.problem == Remote::OldAgent);
+		heading->setText(job ? "Setting up" : offline ? "Not connected" : "Connecting");
+		text->setText(job ? QString("Follow the questions that open. Installing takes a few seconds after that.") : pc.message);
 		QString more;
-		if (pc.problem == Remote::Login)
-			more = "To allow it, run this in a terminal, then try again:\nssh-copy-id " + (pc.address.key.isEmpty() ? QString() : "-i " + pc.address.key + ".pub ") + at;
-		else if (pc.problem == Remote::HostKey)
-			more = "Run this in a terminal, compare the fingerprint and confirm it, then try again:\nssh " + at;
-		else if (pc.problem == Remote::NoAgent || pc.problem == Remote::OldAgent)
-			more = "Installing copies the agent's source to ~/.local/src/cachy-pulse-agent on that PC and builds it into ~/.local/bin. It needs a C compiler there and no "
-			       "administrator rights. The agent runs only while Cachy Pulse is connected.";
+		if (can) {
+			more = "Setting it up takes one login with that user's password or your usual SSH key. It installs a small agent in that user's home folder and a new key that can "
+			       "start the agent and nothing else: no commands, no files, no forwarding. No administrator rights are used, no port is opened, and the password is not saved.";
+			if (pc.address.user == "root")
+				more += "\n\nThis logs in as root. An ordinary user is safer and sees the same readings.";
+		} else if (pc.problem == Remote::Changed)
+			more = "This happens after that PC was reinstalled, or when another machine answers in its place. If you know the reason, remove the old identity in a terminal, then try again:\n"
+			       "ssh-keygen -R " + pc.address.host;
 		else if (pc.problem == Remote::Network && offline)
-			more = "Trying again automatically.";
-		hint->setText(offline && !setup ? more : QString());
+			more = "Trying again automatically.\n\nThe other PC needs a running SSH server. If it has none, run this there:\n"
+			       "Arch, Fedora, openSUSE:  sudo systemctl enable --now sshd\nDebian, Ubuntu:  sudo apt install openssh-server\n"
+			       "Keep it to your own network: do not forward its port on your router.";
+		hint->setText(offline && !job ? more : QString());
 		hint->setVisible(!hint->text().isEmpty());
 		text->setVisible(!text->text().isEmpty());
 		output->setVisible(!output->text().isEmpty());
-		retry->setVisible(offline && !setup);
-		install->setVisible(offline && !setup && (pc.problem == Remote::NoAgent || pc.problem == Remote::OldAgent));
+		retry->setVisible(offline && !job);
+		install->setVisible(can);
+		control->setVisible(can);
 	}
 	void build() {
-		if (setup)
+		if (job)
 			return;
-		QString script = sharedFile("cachy-pulse-agent/agent-install.sh");
-		if (script.isEmpty()) {
-			output->setText("The agent's source is missing on this PC. Run make install.");
-			return refresh();
-		}
 		output->clear();
-		setup = new QProcess(this);
-		setup->setProcessChannelMode(QProcess::MergedChannels);
-		connect(setup, &QProcess::finished, this, [this](int code) {
-			QString said = QString::fromUtf8(setup->readAll()).trimmed();
-			setup->deleteLater();
-			setup = nullptr;
-			output->setText(code ? "Installing failed:\n" + said.right(1500) : QString());
-			if (!code)
+		job = setup::start(this, pc.address, false, control->isChecked(), [this](int code, const QString& said) {
+			job = nullptr;
+			output->setText(!code ? QString()
+			                : said.contains("Host key verification failed") ? QString("Stopped: the identity was not confirmed. Nothing was changed.")
+			                : said.contains("Permission denied") ? QString("The login was refused. Nothing was changed. That PC may not accept passwords over SSH; then add your own key there first.")
+			                                                     : "Setting up failed:\n" + said);
+			if (!code) {
+				pc.address.key = setup::keyFile();
+				if (moved)
+					moved();
 				pc.start();
+			}
 			refresh();
 		});
-		setup->start("sh", QStringList{script} + pc.address.ssh());
 		refresh();
 	}
 };
