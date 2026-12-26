@@ -47,7 +47,7 @@ one = library("1.0")
 good = archive("good.tar.gz", {"sample/plugin.so": one, "sample/plugin.json": info()})
 assert "does not match its checksum" in install(good, sha="0" * 64) and not (root / "sample").exists()
 assert "Restart to load it" not in install(good, url="https://example.com/evil.tar.gz") and not (root / "sample").exists()
-assert "newer Cachy Pulse" in install(good, api=4) and not (root / "sample").exists()
+assert "newer Cachy Pulse" in install(good, api=5) and not (root / "sample").exists()
 for name, files in {"other": {"other/plugin.so": one, "other/plugin.json": info(id="other")},
                     "empty": {"sample/readme": b""},
                     "old": {"sample/plugin.so": one, "sample/plugin.json": info(api=2)},
@@ -64,6 +64,17 @@ assert loaded() == ["sample"] and json.loads((root / "sample/plugin.json").read_
 install(two, version="2.0")
 assert loaded() == ["sample"] and json.loads((root / "sample/plugin.json").read_text())["version"] == "2.0"
 assert [p.name for p in root.iterdir()] == ["sample"], "left something behind"
+
+# A plugin with a probe needs no library, but the probe has to be there.
+report = {"sample/plugin.json": info("3.0", api=4), "sample/probe": b"#!/bin/sh\necho '{}'\n"}
+assert "Restart to load it" not in install(archive("bare.tar.gz", {"sample/plugin.json": info("3.0", api=4)}), version="3.0", api=4) or loaded() == ["sample"]
+assert json.loads((root / "sample/plugin.json").read_text())["version"] == "2.0"
+install(archive("report.tar.gz", report), version="3.0", api=4)
+assert json.loads((root / "sample/plugin.json").read_text())["version"] == "3.0"
+(root / "sample/probe").chmod(0o755)
+assert loaded() == ["sample"]
+(root / "sample/probe").unlink()
+assert loaded() == []
 
 # Broken plugins are skipped and do not stop the program.
 (root / "junk").mkdir(); (root / "junk/plugin.so").write_text("junk"); (root / "junk/plugin.json").write_bytes(info(id="junk"))

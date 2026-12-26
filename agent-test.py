@@ -1,17 +1,42 @@
 """Reads a few frames from cachy-pulse-agent and checks them. Usage: agent-test.py [command to start the agent...]"""
+import os
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-HELLO, USER, COMMAND, SAMPLE, SIGNALLED = range(1, 6)
+HELLO, USER, COMMAND, SAMPLE, SIGNALLED, PROBES, PROBE = range(1, 8)
+SCRIPTS = {"good": "echo hello; exec sleep 0", "fails": "echo no; exit 3", "large": "head -c 3000000 /dev/zero", "leaves": "sleep 300 > /dev/null & echo $$ > $HOME/left; echo x; exec >&-", "args": "echo $#", "Bad_Name": "echo x"}
+
+
+def probe_home():
+    """A home folder with a few probes, for an agent on this PC."""
+    home = Path(tempfile.mkdtemp())
+    folder = home / ".local/share/cachy-pulse-agent/probes"
+    folder.mkdir(parents=True)
+    for name, script in SCRIPTS.items():
+        (folder / name).write_text("#!/bin/sh\n" + script + "\n")
+        (folder / name).chmod(0o755)
+    (folder / "good.version").write_text("1.2.3\n")
+    (home / "outside").write_text("#!/bin/sh\ntouch $HOME/escaped\n")
+    (home / "outside").chmod(0o755)
+    return home
+
+
+def readable(path):
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
 
 
 def main():
     command = sys.argv[1:] or [str(Path(__file__).resolve().with_name("cachy-pulse-agent"))]
     target = subprocess.Popen(["sleep", "60"]) if not sys.argv[1:] else None
-    agent = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    home = probe_home() if target else None
+    agent = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "HOME": str(home)} if home else None)
     size = 0
 
     def frame():
@@ -28,6 +53,10 @@ def main():
         assert version == 1 and hz > 0
         start = time.monotonic()
         samples, commands, users, starts, sizes = 0, 0, 0, {}, []
+        kind, body = frame()
+        assert kind == PROBES
+        if target:
+            assert sorted(body.decode().splitlines()) == ["args ", "fails ", "good 1.2.3", "large ", "leaves "], body
         while samples < 5:
             kind, body = frame()
             commands += kind == COMMAND
@@ -50,6 +79,20 @@ def main():
                     pass
                 assert struct.unpack("<i", reply[1])[0] == want, (line, reply)
             assert target.wait(timeout=3) == -15
+            lines = ["probe good", "probe fails", "probe large", "probe leaves", "probe args 1 2; x", "probe absent", "probe ../../../../outside", "probe Bad_Name", "probe /bin/sh"]
+            agent.stdin.write(("\n".join(lines) + "\n").encode())
+            agent.stdin.flush()
+            answers, readings = {}, 0
+            while len(answers) < 6 or readings < 2:
+                kind, body = frame()
+                readings += kind == SAMPLE
+                if kind == PROBE:
+                    answers[body[4:36].rstrip(b"\0").decode()] = struct.unpack("<i", body[:4])[0], body[36:]
+            assert answers == {"good": (0, b"hello\n"), "fails": (3, b""), "large": (-3, b""), "leaves": (0, b"x\n"), "args": (0, b"0\n"), "absent": (-1, b"")}, answers
+            assert not (home / "escaped").exists()
+            left = int((home / "left").read_text())
+            time.sleep(0.2)
+            assert not [p for p in Path("/proc").glob("[0-9]*/stat") if readable(p).split(") ")[-1].split()[2:3] == [str(left)]], "a probe left something running"
         agent.stdin.close()
         agent.stdout.read()
         assert agent.wait(timeout=5) == 0

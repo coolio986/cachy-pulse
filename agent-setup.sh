@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs on the other PC, as the login user, in a temporary folder that agent-install.sh filled.
-# Touches only ~/.local/bin/cachy-pulse-agent and one line of ~/.ssh/authorized_keys.
+# Touches only ~/.local/bin/cachy-pulse-agent, ~/.local/share/cachy-pulse-agent and one line of ~/.ssh/authorized_keys.
 set -eu
 umask 077
 agent=cachy-pulse-agent
+share=$HOME/.local/share/cachy-pulse-agent
 keys=$HOME/.ssh/authorized_keys
 
 if [ "$1" = install ]; then
@@ -21,6 +22,14 @@ if [ "$1" = install ]; then
     chmod 755 $agent
     mv -f $agent "$HOME/.local/bin/$agent.new"
     mv -f "$HOME/.local/bin/$agent.new" "$HOME/.local/bin/$agent"
+    # The probes of the plugins on the PC that watches this one. They replace those of an earlier setup.
+    mkdir -p "$share"
+    rm -rf "$share/probes"
+    if [ -d probes ]; then
+        chmod -R u=rwX,go= probes
+        for probe in probes/*; do case "$probe" in *.version | "probes/*") ;; *) chmod 700 "$probe" ;; esac; done
+        cp -R probes "$share/probes"
+    fi
 fi
 
 if [ -f key.pub ]; then
@@ -40,7 +49,7 @@ if [ -f key.pub ]; then
 fi
 
 if [ "$1" = remove ]; then
-    rm -rf "$HOME/.local/bin/$agent" "$HOME/.local/src/cachy-pulse-agent"
+    rm -rf "$HOME/.local/bin/$agent" "$share" "$HOME/.local/src/cachy-pulse-agent"
     echo "Removed the agent and its key."
 else
     echo "Installed."

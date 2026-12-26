@@ -90,10 +90,20 @@ inline QString explain(const QString& said) {
 		return "The login was refused, so nothing was changed on the other PC. Check the user name and password. If that PC accepts only SSH keys, allow yours there first.";
 	return said.isEmpty() ? QString("The connection ended early.") : said;
 }
+// The plugins that go along to another PC, for the user
+inline QString plugins() {
+	QStringList names;
+	for (const Plugin& p : loadPlugins())
+		if (!p.native)
+			names << p.title;
+	return names.isEmpty() ? QString() : "\n    ~/.local/share/cachy-pulse-agent    read-only parts of your plugins: " + names.join(", ");
+}
 // Logs in with whatever the user has there, a key or a password, and runs agent-install.sh.
-inline QProcess* start(QObject* parent, const Address& address, bool removing, bool control, std::function<void(int, QString)> done) {
+// Update brings the agent and the plugins there up to date and leaves what the key may do as it is.
+enum Task { Add, AddWithControl, Update, Remove };
+inline QProcess* start(QObject* parent, const Address& address, Task task, std::function<void(int, QString)> done) {
 	const QString script = sharedFile("cachy-pulse-agent/agent-install.sh");
-	QString wrong = script.isEmpty() ? QString("The agent's files are missing on this PC. Install Cachy Pulse again.") : makeKey();
+	QString wrong = script.isEmpty() ? QString("The agent's files are missing on this PC. Install Cachy Pulse again.") : task == Update ? QString() : makeKey();
 	if (!wrong.isEmpty()) {
 		done(1, wrong);
 		return nullptr;
@@ -103,6 +113,7 @@ inline QProcess* start(QObject* parent, const Address& address, bool removing, b
 	env.insert("SSH_ASKPASS", QCoreApplication::applicationFilePath());
 	env.insert("SSH_ASKPASS_REQUIRE", "force");
 	env.insert(PULSE_ASKPASS, address.host);
+	env.insert("CACHY_PULSE_PROBES", pluginRoot());
 	p->setProcessEnvironment(env);
 	p->setProcessChannelMode(QProcess::MergedChannels);
 	QObject::connect(p, &QProcess::finished, parent, [p, done](int code, QProcess::ExitStatus status) {
@@ -110,8 +121,10 @@ inline QProcess* start(QObject* parent, const Address& address, bool removing, b
 		p->deleteLater();
 		done(status == QProcess::NormalExit ? code : 1, said);
 	});
-	QStringList args{script, removing ? "--remove" : "--key", keyFile() + ".pub"};
-	if (!removing && !control)
+	QStringList args{script};
+	if (task != Update)
+		args << (task == Remove ? "--remove" : "--key") << keyFile() + ".pub";
+	if (task == Add)
 		args << "--read-only";
 	p->start("sh", args + address.ssh(true));
 	return p;

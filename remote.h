@@ -72,6 +72,8 @@ private:
 	QTimer retry;
 	QElapsedTimer silence;
 	std::deque<std::function<void(int)>> waiting;
+	using Answer = std::function<void(QByteArray, QString)>;
+	std::map<QString, Answer> asked; // Probes that have not answered yet
 	QByteArray layout;
 	bool greeted = false, known = false; // Known once a reading has arrived, so the login is right
 	int refusals = 0, failures = 0, every = 1, level = 1;
@@ -181,6 +183,22 @@ private:
 			auto done = std::move(waiting.front());
 			waiting.pop_front();
 			done(result);
+		} else if (type == WIRE_PROBES) {
+			probes.clear();
+			for (const QString& line : QString::fromUtf8(p, std::min<uint32_t>(size, 4096)).split('\n', Qt::SkipEmptyParts))
+				probes[line.section(' ', 0, 0)] = line.section(' ', 1, 1);
+		} else if (type == WIRE_PROBE && size >= 36) {
+			int32_t result;
+			std::memcpy(&result, p, 4);
+			auto it = asked.find(QString::fromUtf8(p + 4, qstrnlen(p + 4, 32)));
+			if (it == asked.end())
+				return;
+			Answer done = std::move(it->second);
+			asked.erase(it);
+			done(QByteArray(p + 36, std::min<uint32_t>(size - 36, 1 << 20)), result == WIRE_PROBE_MISSING ? "It is not installed on that PC."
+			                                                                  : result == WIRE_PROBE_LATE ? "It took too long and was stopped."
+			                                                                  : result == 127 || result == 126 ? "It could not be started there. It needs python3."
+			                                                                  : result ? QString("It failed there with code %1.").arg(result) : QString());
 		} else if (type == WIRE_SAMPLE) {
 			if (!accept(p, size))
 				return fail(OldAgent, "The agent sent a reading that makes no sense. Install it again.");
@@ -249,6 +267,10 @@ private:
 		waiting.clear();
 		for (auto& done : lost)
 			done(-2);
+		auto unanswered = std::move(asked);
+		asked.clear();
+		for (auto& [id, done] : unanswered)
+			done({}, "The connection was lost.");
 		// Only trouble that may pass by itself is worth trying again unasked. Repeated refused
 		// logins could get this PC locked out.
 		if (why == Network) {
@@ -285,6 +307,7 @@ public:
 	QString message;
 	std::function<void(bool fresh)> sampled; // A reading arrived. Fresh when the pages must be built anew.
 	std::function<void()> changed;           // Connection state
+	QMap<QString, QString> probes;           // Installed there: name and version
 
 	explicit Remote(const Address& a) : Machine(reading), address(a) {
 		id = a.host;
@@ -308,6 +331,7 @@ public:
 	void start() {
 		retry.stop();
 		drop();
+		asked.clear();
 		errors.clear();
 		state = Connecting;
 		message.clear();
@@ -354,6 +378,13 @@ public:
 	void setPaused(bool on) {
 		if (paused != on)
 			send(QString("pause %1\n").arg(int(paused = on)));
+	}
+	// Runs an installed probe there. The answer comes later, or an explanation why there is none.
+	void probe(const QString& id, Answer done) {
+		if (state != Live || !process)
+			return done({}, "Not connected.");
+		asked[id] = std::move(done);
+		send("probe " + id + "\n");
 	}
 	bool local() const override {
 		return false;

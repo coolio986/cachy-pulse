@@ -16,6 +16,10 @@ common="-F none -T -o UserKnownHostsFile=$work/known -o ConnectTimeout=8 -l test
 printf '#!/bin/sh\necho "$1" >> %s/asked\ncase "$1" in *yes/no*) echo "$TRUST" ;; *) echo "$SECRET" ;; esac\n' "$work" > "$work/ask"; chmod +x "$work/ask"
 export SSH_ASKPASS="$work/ask" SSH_ASKPASS_REQUIRE=force TRUST=yes SECRET=correct-horse
 unset SSH_AUTH_SOCK || true
+mkdir -p "$work/plugins/one"
+echo '{"version": "1.4.0"}' > "$work/plugins/one/plugin.json"
+printf '#!/bin/sh\necho "probe as $(id -un)"\n' > "$work/plugins/one/probe"
+export CACHY_PULSE_PROBES="$work/plugins"
 setup() { sh ./agent-install.sh "$@" $common -o BatchMode=no -o StrictHostKeyChecking=ask -o NumberOfPasswordPrompts=1 -o IdentityFile=none -- "$host"; }
 login="ssh $common -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i $work/key"
 keys() { docker exec $name cat /home/tester/.ssh/authorized_keys; }
@@ -38,6 +42,16 @@ $login -- "$host" "touch ~/escaped" < /dev/null > "$work/out"
 [ "$(head -c 4 "$work/out")" = CPA: ] || no "the key ran another command"
 docker exec $name test ! -e /home/tester/escaped || no "the key ran another command"
 if timeout 5 $login -N -o ExitOnForwardFailure=yes -R 47831:127.0.0.1:22 -- "$host" 2>/dev/null; then no "forwarding"; else [ $? != 124 ] || no "forwarding is allowed"; fi
+
+# It runs the probes that were installed, and an update leaves the rights of the key alone.
+probed() { { echo "probe one"; echo "probe ../../../../bin/cachy-pulse-agent"; sleep 2; } | $login -- "$host" x | tr -d '\0' | grep -a -o "$1" | head -n 1; }
+[ "$(probed 'probe as tester')" = "probe as tester" ] || no "the probe did not run"
+[ "$(probed 'one 1.4.0')" = "one 1.4.0" ] || no "the version of the probe is missing"
+[ "$(docker exec $name stat -c '%a %U' /home/tester/.local/share/cachy-pulse-agent/probes/one)" = "700 tester" ] || no "wrong permissions of the probe"
+before=$(keys); sed -i s/probe/check/ "$work/plugins/one/probe"
+setup
+[ "$(keys)" = "$before" ] || no "an update changed the keys"
+[ "$(probed 'check as tester')" = "check as tester" ] || no "the probe was not updated"
 
 # Read only: the agent refuses to signal, and does so once the option is gone from the key.
 victim() { docker exec -u tester -d $name sleep 500; sleep 0.3; docker exec $name pgrep -n sleep; }
@@ -72,5 +86,6 @@ setup --remove "$work/key.pub"
 if keys | grep -q cachy-pulse; then no "the key is still there"; fi
 keys | grep -q AAAAkeepme || no "another key was lost while removing"
 docker exec $name test ! -e /home/tester/.local/bin/cachy-pulse-agent || no "the agent is still there"
+docker exec $name test ! -e /home/tester/.local/share/cachy-pulse-agent || no "the probes are still there"
 if $login -- "$host" true 2>/dev/null; then no "the removed key still works"; fi
 echo "PASS remote setup on $1${2:+ $2}"

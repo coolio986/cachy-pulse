@@ -14,7 +14,7 @@ public:
 	Plugins* plugins;
 	std::function<void()> changed;
 
-	Settings(QWidget* parent, const std::vector<const PulsePlugin*>& list) : QDialog(parent), plugins(new Plugins(list)) {
+	Settings(QWidget* parent, const std::vector<Plugin>& list) : QDialog(parent), plugins(new Plugins(list)) {
 		setWindowTitle("Settings");
 		resize(720, 500);
 		auto outer = new QVBoxLayout(this);

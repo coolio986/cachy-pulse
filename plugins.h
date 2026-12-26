@@ -10,14 +10,15 @@
 class Plugins : public QWidget {
 	struct Item {
 		QString id, title, summary, version, url, sha256; // As offered. Empty url when it is only installed.
-		const PulsePlugin* loaded = nullptr;
+		bool active = false;                 // Loaded at the start
+		const PulsePlugin* loaded = nullptr; // Its own page, if it has one
 		QLabel *state = nullptr, *output = nullptr;
 		QPushButton *get = nullptr, *setup = nullptr, *remove = nullptr;
 		QString note;       // Result of the last action
 		bool stale = false; // Installed or updated since the start
 	};
 	std::map<QString, Item> items;
-	std::vector<const PulsePlugin*> loaded;
+	std::vector<Plugin> loaded;
 	QNetworkAccessManager net;
 	QVBoxLayout* list = new QVBoxLayout;
 	QLabel* source = label("", "dim");
@@ -67,8 +68,8 @@ class Plugins : public QWidget {
 			i.id = id;
 			i.title = v["title"].toString().left(60);
 			i.summary = v["summary"].toString().left(600);
-			if (v["api"].toInt() != PULSE_PLUGIN_VERSION) {
-				i.note = v["api"].toInt() > PULSE_PLUGIN_VERSION ? "The offered version needs a newer Cachy Pulse." : "Not updated for this version of Cachy Pulse yet.";
+			if (!supportedPlugin(v.toObject())) {
+				i.note = v["api"].toInt() > PULSE_REPORT_VERSION ? "The offered version needs a newer Cachy Pulse." : "Not updated for this version of Cachy Pulse yet.";
 				continue;
 			}
 			i.version = v["version"].toString().left(20);
@@ -88,9 +89,11 @@ class Plugins : public QWidget {
 				i.title = info["title"].toString().left(60);
 			if (i.summary.isEmpty())
 				i.summary = info["summary"].toString().left(600);
-			for (const PulsePlugin* p : loaded)
-				if (id == p->id)
-					i.loaded = p;
+			for (const Plugin& p : loaded)
+				if (id == p.id) {
+					i.active = true;
+					i.loaded = p.native;
+				}
 		}
 	}
 	void rebuild() {
@@ -156,10 +159,12 @@ class Plugins : public QWidget {
 			return "This is not a Cachy Pulse plugin.";
 		const QString fresh = work.path() + "/" + folders[0];
 		const QJsonObject info = pluginInfo(fresh);
-		if (info["id"].toString() != folders[0] || !QFile::exists(fresh + "/plugin.so"))
+		if (info["id"].toString() != folders[0])
 			return "This is not a Cachy Pulse plugin.";
-		if (info["api"].toInt() != PULSE_PLUGIN_VERSION)
+		if (!supportedPlugin(info))
 			return "This plugin was made for another version of Cachy Pulse.";
+		if (!QFile::exists(pluginFile(fresh, info)))
+			return "This is not a Cachy Pulse plugin.";
 		id = folders[0];
 		const QString old = work.path() + "/.old";
 		if (QFile::exists(folder(id)) && !QDir().rename(folder(id), old))
@@ -214,8 +219,9 @@ class Plugins : public QWidget {
 	void erase(const QString& id) {
 		const bool gone = QDir(folder(id)).removeRecursively();
 		items[id].loaded = nullptr;
+		items[id].active = false;
 		items[id].stale = false;
-		loaded.erase(std::remove_if(loaded.begin(), loaded.end(), [&](const PulsePlugin* p) { return id == p->id; }), loaded.end());
+		loaded.erase(std::remove_if(loaded.begin(), loaded.end(), [&](const Plugin& p) { return id == p.id; }), loaded.end());
 		finish(id, gone ? "Removed." : "Some files in " + folder(id) + " could not be deleted.");
 	}
 	void drop(const QString& id) {
@@ -229,7 +235,7 @@ class Plugins : public QWidget {
 public:
 	std::function<void()> relaunch;
 
-	explicit Plugins(const std::vector<const PulsePlugin*>& plugins) : loaded(plugins) {
+	explicit Plugins(const std::vector<Plugin>& plugins) : loaded(plugins) {
 		auto outer = new QVBoxLayout(this);
 		outer->setContentsMargins(0, 12, 0, 0);
 		outer->setSpacing(12);
@@ -308,21 +314,22 @@ public:
 	void refresh() {
 		bool stale = false;
 		for (auto& [id, i] : items) {
-			const QString have = pluginInfo(folder(id))["version"].toString();
-			const bool here = QFile::exists(folder(id) + "/plugin.so"), usable = i.loaded && here && !i.stale;
+			const QJsonObject info = pluginInfo(folder(id));
+			const QString have = info["version"].toString();
+			const bool here = !info.isEmpty() && QFile::exists(pluginFile(folder(id), info)), usable = i.active && here && !i.stale;
 			const bool newer = here && !i.url.isEmpty() && QVersionNumber::fromString(i.version) > QVersionNumber::fromString(have);
-			const QString problem = usable ? i.loaded->problem() : QString();
+			const QString problem = usable && i.loaded ? i.loaded->problem() : QString();
 			const bool fine = usable && problem.isEmpty();
-			stale |= here && (i.stale || !i.loaded);
+			stale |= here && (i.stale || !i.active);
 			i.state->setText(QString("<span style='color:%1'>%2</span>")
 			                     .arg(ui::hex(!here ? ui::ink2 : fine ? ui::good : ui::warning),
-			                          !here ? "○ Not installed" : !usable ? "▲ Restart to load it" : fine ? "● Ready" : i.loaded->available() ? "▲ Needs attention" : "▲ Needs setup") +
+			                          !here ? "○ Not installed" : !usable ? "▲ Restart to load it" : fine ? "● Ready" : i.loaded && i.loaded->available() ? "▲ Needs attention" : "▲ Needs setup") +
 			                 ui::dim("&nbsp;&nbsp;" + (here ? have : i.version).toHtmlEscaped()));
 			i.output->setText(!i.note.isEmpty() && (i.note != "Setup finished." || fine) ? i.note : problem);
 			i.output->setVisible(!i.output->text().isEmpty());
 			i.get->setText(newer ? "Update to " + i.version : "Install");
 			i.get->setVisible(!i.url.isEmpty() && (!here || newer));
-			i.setup->setText(usable && i.loaded->available() ? "Set up again" : "Set up");
+			i.setup->setText(usable && i.loaded && i.loaded->available() ? "Set up again" : "Set up");
 			i.setup->setVisible(usable && !problem.isEmpty() && QFile::exists(folder(id) + "/install.sh"));
 			i.remove->setVisible(here);
 			for (QPushButton* b : {i.get, i.setup, i.remove})

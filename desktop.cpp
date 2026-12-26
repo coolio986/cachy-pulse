@@ -88,8 +88,8 @@ int main(int argc, char** argv) {
 	app.setDesktopFileName("cachy-pulse");
 	app.setWindowIcon(QIcon(sharedFile("icons/hicolor/scalable/apps/cachy-pulse.svg")));
 	if (argc > 1 && !asking && !qstrcmp(argv[1], "--list-plugins")) {
-		for (const PulsePlugin* p : loadPlugins())
-			std::puts(p->id);
+		for (const Plugin& p : loadPlugins())
+			std::puts(p.id.toUtf8().constData());
 		return 0;
 	}
 	app.setStyle(new Style);
@@ -183,11 +183,12 @@ int main(int argc, char** argv) {
 	side->addWidget(brand);
 	const auto plugins = loadPlugins();
 	QStringList names = {"Overview", "Processor", "Graphics", "Processes", "Pressure", "Sensors", "Storage and network", "Flight recorder", "Alerts", "History"};
-	for (const PulsePlugin* p : plugins)
-		names << p->title;
+	for (const Plugin& p : plugins)
+		names << p.title;
 	auto tabs = new QButtonGroup(&win);
 	for (int i = 0; i < names.size(); i++) {
-		auto b = new QPushButton(names[i]);
+		auto b = new QPushButton(QString(names[i]).replace('&', "&&"));
+		b->setIconSize(QSize(10, 10));
 		b->setObjectName("nav");
 		b->setCheckable(true);
 		b->setCursor(Qt::PointingHandCursor);
@@ -288,10 +289,10 @@ int main(int argc, char** argv) {
 	auto marks = [&] {
 		for (size_t i = 0; i < pcs.size(); i++) {
 			const Tab& t = *pcs[i];
-			bool off = t.remote && t.remote->state != Remote::Live, firing = t.view && t.view->alerts->active();
+			bool off = t.remote && t.remote->state != Remote::Live, critical = t.view && t.view->critical(), firing = critical || (t.view && t.view->alerts->active());
 			QString text = QString(t.pc->name).replace('&', "&&");
 			bar->setTabText(int(i), off ? "○  " + text : firing ? "▲  " + text : text);
-			bar->setTabTextColor(int(i), !off && firing ? ui::warning : int(i) == bar->currentIndex() ? ui::accent : ui::ink2);
+			bar->setTabTextColor(int(i), !off && firing ? critical ? QColor("#ff8a8b") : ui::warning : int(i) == bar->currentIndex() ? ui::accent : ui::ink2);
 			bar->setTabToolTip(int(i), !t.remote ? QString("Read directly") : (off ? QString(t.remote->state == Remote::Connecting ? "Connecting" : "Not connected") : QString("Connected over SSH")) +
 			                                           "\nRight-click to edit or remove");
 		}
@@ -303,8 +304,16 @@ int main(int argc, char** argv) {
 		const auto& s = t.pc->data;
 		bool paused = pause->isChecked();
 		marks();
-		for (size_t i = 0; i < plugins.size(); i++)
-			tabs->button(View::FirstPlugin + int(i))->setVisible(plugins[i]->available());
+		for (size_t i = 0; i < plugins.size(); i++) {
+			auto b = tabs->button(View::FirstPlugin + int(i));
+			b->setVisible(plugins[i].available());
+			if (plugins[i].native)
+				continue;
+			const ReportPage* r = t.view ? t.view->reports[i] : nullptr;
+			const Light light = r && !(t.remote && t.remote->state != Remote::Live) ? r->light : Light::None;
+			b->setIcon(QIcon(lightMark(light, 10)));
+			b->setToolTip(r && !r->summary.isEmpty() ? "<qt>" + (lightWord(light) + ": " + r->summary).toHtmlEscaped() + "</qt>" : QString());
+		}
 		recording->setText(!t.remote && t.view->flight->recording() ? QString("<span style='color:%1'>● Recording</span>").arg(ui::hex(ui::good)) : QString());
 		const bool off = t.remote && t.remote->state != Remote::Live;
 		const bool late = t.remote && !off && !paused && t.remote->quiet() > seconds[speed->currentIndex()] + 4;
@@ -377,10 +386,37 @@ int main(int argc, char** argv) {
 		else
 			QProcess::startDetached("notify-send", {"-a", "Cachy Pulse", "-i", "utilities-system-monitor", heading, body});
 	};
+	// Puts the current agent and the probes of the plugins on another PC. Its key keeps the rights it has.
+	auto deploy = [&](Tab* t) {
+		if (QMessageBox::question(&win, "Install on " + t->pc->name,
+		                          "This logs in to " + t->remote->address.host + " once, asking for the password if it needs one, and updates for that user:\n\n    ~/.local/bin/cachy-pulse-agent" + setup::plugins() +
+		                              "\n\nThe key of Cachy Pulse can then start these parts and still nothing else. This PC will see what they report, such as log messages and the names of services and containers there.",
+		                          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
+			return;
+		setup::start(&win, t->remote->address, setup::Update, [&, t](int code, const QString& said) {
+			for (auto& p : pcs) // The tab may have gone meanwhile.
+				if (p.get() == t) {
+					if (code)
+						QMessageBox::warning(&win, "Cachy Pulse", setup::explain(said));
+					else
+						t->remote->start();
+					return;
+				}
+		});
+	};
 	auto build = [&](Tab& t) {
 		t.view = new View(*t.pc, plugins);
 		t.view->open = open;
 		t.view->alerts->announce = announce;
+		for (size_t i = 0; i < plugins.size(); i++)
+			if (ReportPage* r = t.view->reports[i]) {
+				r->paused = [&] { return pause->isChecked(); };
+				r->deploy = [&, at = &t] { deploy(at); };
+				r->changed = [&, r, at = &t, name = plugins[i].title](Light before) {
+					if (r->light == Light::Bad && (before == Light::Good || before == Light::Warn))
+						announce(at->pc->name + ": " + name, r->summary);
+				};
+			}
 		t.view->setCurrentIndex(page);
 		t.holder->addWidget(t.view);
 		t.holder->setCurrentWidget(t.view);
@@ -503,10 +539,12 @@ int main(int argc, char** argv) {
 			return;
 		Tab* const t = pcs[i].get();
 		QMenu m(&win);
-		auto again = m.addAction("Reconnect"), edit = m.addAction("Edit"), remove = m.addAction("Remove"), uninstall = m.addAction("Remove, and uninstall there");
+		auto again = m.addAction("Reconnect"), renew = m.addAction("Update the agent and plugins there"), edit = m.addAction("Edit"), remove = m.addAction("Remove"), uninstall = m.addAction("Remove, and uninstall there");
 		auto chosen = m.exec(bar->mapToGlobal(at));
 		if (chosen == again)
 			t->remote->start();
+		else if (chosen == renew)
+			deploy(t);
 		else if (chosen == edit) {
 			AddressDialog ask(&win, t->remote->address);
 			if (ask.exec() != QDialog::Accepted)
@@ -519,7 +557,7 @@ int main(int argc, char** argv) {
 			choose(bar->currentIndex());
 		} else if (chosen == uninstall) {
 			const QString name = t->pc->name, host = t->remote->address.host;
-			setup::start(&win, t->remote->address, true, false, [&, name, host, t](int code, const QString& said) {
+			setup::start(&win, t->remote->address, setup::Remove, [&, name, host, t](int code, const QString& said) {
 				if (code) {
 					QMessageBox::warning(&win, "Cachy Pulse", QString("%1 stays in the list, because uninstalling there failed:\n\n%2").arg(name, said));
 					return;
@@ -610,7 +648,7 @@ int main(int argc, char** argv) {
 	range->setCurrentIndex(std::clamp(settings.value("window", 0).toInt(), 0, 3));
 	timer.start(seconds[speed->currentIndex()] * 1000);
 	int last = settings.value("page", 0).toInt(); // Its plugin may be gone
-	if (last < 0 || last >= names.size() || (last >= View::FirstPlugin && !plugins[last - View::FirstPlugin]->available()))
+	if (last < 0 || last >= names.size() || (last >= View::FirstPlugin && !plugins[last - View::FirstPlugin].available()))
 		last = 0;
 	open(last);
 	win.setMinimumSize(1120, 720);
@@ -717,6 +755,8 @@ int main(int argc, char** argv) {
 	    {-1, "16-history-cpu", [&] { v->past->live(); v->past->inspect(&here.store.cpu, 0); }},
 	    {-1, "17-history-program", [&] { drag({v->past->graph()}, &here.store.cpu, true); }},
 	    {-1, "18-history-program", [&] { v->past->selectRow(0); }},
+	    {-1, "19-history-fans", [&] { v->past->choose("Fan speeds"); }},
+	    {-1, "19-history-temperatures", [&] { v->past->choose("CPU and GPU temperature"); }},
 	    {0, "20-agent-overview", [&] { bar->setCurrentIndex(1); w = current().view; }},
 	    {3, "21-agent-processes", [&] { w->tasks->selectFirst(); }},
 	    {4, "22-agent-pressure", [] {}},
@@ -736,8 +776,31 @@ int main(int argc, char** argv) {
 	    {-1, "33-agent-back", [] {}},
 	    {-1, "34-removed", [&] { detach(bar->count() - 1); detach(1); choose(bar->currentIndex()); }},
 	};
-	if (!plugins.empty())
-		steps = {{View::FirstPlugin, "40-plugin", [] {}}, {-1, "41-plugin-agent", [&] { bar->setCurrentIndex(1); }}, {0, "42-plugin-overview", [&] { bar->setCurrentIndex(0); }}};
+	if (!plugins.empty()) {
+		steps.clear();
+		static QStringList files; // Keeps the names alive
+		for (bool agent : {false, true})
+			for (size_t i = 0; i < plugins.size(); i++)
+				files << QString("%1-%2%3").arg(40 + int(files.size())).arg(plugins[i].id, agent ? "-agent" : "");
+		static std::vector<QByteArray> names;
+		for (const QString& f : files)
+			names.push_back(f.toUtf8());
+		for (size_t i = 0; i < names.size(); i++)
+			steps.push_back({View::FirstPlugin + int(i % plugins.size()), names[i].constData(), [&, i] {
+				                 bar->setCurrentIndex(i >= plugins.size());
+				                 for (QTableWidget* t : current().view->currentWidget()->findChildren<QTableWidget*>().mid(0, 1))
+					                 t->selectRow(0);
+			                 }});
+		steps.push_back({0, "59-plugin-overview", [&] { bar->setCurrentIndex(0); }});
+		ListDialog* dialog = nullptr;
+		for (const Plugin& p : plugins)
+			if (p.info.contains("settings") && !dialog) {
+				dialog = new ListDialog(&win, p);
+				dialog->ensurePolished();
+				dialog->adjustSize();
+				dialog->grab().save("shots/58-plugin-settings.png");
+			}
+	}
 	size_t at = 0;
 	auto shooter = new QTimer(&win);
 	QObject::connect(shooter, &QTimer::timeout, [&, shooter] {

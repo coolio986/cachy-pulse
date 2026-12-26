@@ -90,9 +90,11 @@ Extras for particular hardware are published on their own, at [cachy-pulse-plugi
 - The list is fetched from GitHub when you open that page, never by itself. Downloads use HTTPS and are checked against the checksum in the list.
 - A plugin runs as part of Cachy Pulse with your rights. It is installed for your user only, in `~/.local/share/cachy-pulse/plugins`. One that needs a driver or service asks for an administrator password in a separate step.
 - One plugin file works with every package of Cachy Pulse, the AppImage included. A plugin made for another version is skipped.
+- Most plugins show green, yellow and red lights beside their name and a red mark on the tab of a PC in trouble. A light that turns red also raises a notification, if those are on.
+- Those plugins work on other PCs too. Their part for that PC goes along when you add it. For a PC you already watch, choose **Install on that PC** on the plugin's page, or right-click its tab.
 - **Install from file** takes a downloaded plugin, for a PC without internet access.
 
-`plugin-api.h` describes how to write one.
+The repository of the plugins describes how to write one.
 
 ### Processes
 
@@ -102,9 +104,9 @@ Filter by name, PID or command line. Sort by any column. Tick **Only mine** to h
 
 ### History of a selected period
 
-Drag across a load, pressure, temperature, memory or GPU graph, or click one moment on it. The History page opens with that period: averages and peaks, and the programs that ran then with their average and peak CPU, GPU and memory, including programs that have since exited. The view stands still while readings continue. Drag again on its graph to narrow the period, click a program to draw it on the graph, or switch to another graph for the same period.
+Drag across a load, pressure, temperature, memory or GPU graph, or click one moment on it. The History page opens with that period: averages and peaks, CPU and GPU temperature, the speed of every fan that turns, and the programs that ran then with their average and peak CPU, GPU and memory, including programs that have since exited. The view stands still while readings continue. Drag again on its graph to narrow the period, click a program to draw it on the graph, or switch to another graph for the same period.
 
-History reaches back 3,600 readings, one hour at one reading per second. It is held in memory and is gone when Cachy Pulse quits. Idle programs using under 150 MiB are left out. For CPU, 100 % is one logical CPU.
+History reaches back 3,600 readings, one hour at one reading per second. It is held in memory and is gone when Cachy Pulse quits. Idle programs using under 150 MiB are left out. For CPU, 100 % is one logical CPU. Fan speeds appear when the driver of your board reports them; the one that the Fan control plugin sets up does.
 
 ### Pressure
 

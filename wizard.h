@@ -162,13 +162,13 @@ private:
 		              "    ~/.ssh/known_hosts    the other PC's identity, after you confirm it\n\n"
 		              "For " + there + "\n"
 		              "    ~/.local/bin/cachy-pulse-agent    the program that sends the readings\n"
-		              "    ~/.ssh/authorized_keys    one line that lets the key start that program and nothing else");
+		              "    ~/.ssh/authorized_keys    one line that lets the key start that program and nothing else" + setup::plugins());
 	}
 	void install() {
 		done = false;
 		state->setText("Logging in and installing…");
 		detail->setText("Answer the questions that open in their own window. This can take half a minute.");
-		job = setup::start(this, address(), false, control->isChecked(), [this](int code, const QString& said) {
+		job = setup::start(this, address(), control->isChecked() ? setup::AddWithControl : setup::Add, [this](int code, const QString& said) {
 			job = nullptr;
 			if (code) {
 				state->setText("▲ Not installed");

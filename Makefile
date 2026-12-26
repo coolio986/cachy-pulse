@@ -11,7 +11,7 @@ BINDIR = $(PREFIX)/bin
 DATADIR = $(PREFIX)/share
 APPS = $(DESTDIR)$(DATADIR)/applications
 HEADERS = theme.h history.h widgets.h overview.h processor.h graphics.h processes.h sensors.h \
-          system.h plugins.h settings.h stalls.h past.h flight.h alerts.h remote.h setup.h wizard.h view.h wire.h plugin.h plugin-api.h
+          system.h plugins.h settings.h stalls.h past.h flight.h alerts.h report.h remote.h setup.h wizard.h view.h wire.h plugin.h plugin-api.h
 AGENT = agent.c sampler.c pressure.c sampler.h wire.h agent-install.sh agent-setup.sh cachy-pulse-agent
 SOURCES = test.py agent-test.py pulse.c agent.c agent-install.sh agent-setup.sh desktop.cpp $(HEADERS) sampler.c recorder.c pressure.c sampler.h Makefile README.md \
           cachy-pulse.desktop.in cachy-pulse-terminal.desktop.in

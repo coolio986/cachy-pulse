@@ -9,6 +9,7 @@
 #include "processes.h"
 #include "processor.h"
 #include "remote.h"
+#include "report.h"
 #include "sensors.h"
 #include "setup.h"
 #include "stalls.h"
@@ -31,8 +32,9 @@ public:
 	Past* past;
 	int origin = 0; // Page to return to from a selection
 	std::function<void(int)> open;
+	std::vector<ReportPage*> reports; // One per plugin, empty for those with a page of their own
 
-	explicit View(Machine& pc, const std::vector<const PulsePlugin*>& plugins = {}) : pc(pc) {
+	explicit View(Machine& pc, const std::vector<Plugin>& plugins = {}) : pc(pc) {
 		addWidget(overview = new Overview(pc));
 		addWidget(processor = new Processor(pc));
 		addWidget(graphics = new Graphics(pc));
@@ -46,8 +48,14 @@ public:
 			addWidget(elsewhere("Flight recorder", "The flight recorder controls and reviews recordings on this PC only. Choose the This PC tab to use it."));
 		addWidget(alerts = new Alerts(pc));
 		addWidget(past = new Past(pc));
-		for (const PulsePlugin* p : plugins)
-			addWidget(pc.local() ? p->create() : elsewhere(p->title, "This page works on this PC only. Choose the This PC tab to use it."));
+		for (const Plugin& p : plugins)
+			if (!p.native) {
+				reports.push_back(new ReportPage(pc, p));
+				addWidget(reports.back());
+			} else {
+				reports.push_back(nullptr);
+				addWidget(pc.local() ? p.native->create() : elsewhere(p.title, "This page works on this PC only. Choose the This PC tab to use it."));
+			}
 
 		past->leave = [this] {
 			this->pc.store.from = this->pc.store.to = 0;
@@ -76,6 +84,10 @@ public:
 		box->addWidget(card);
 		box->addStretch();
 		return none;
+	}
+	// The worst light of the reports
+	bool critical() const {
+		return std::any_of(reports.begin(), reports.end(), [](const ReportPage* r) { return r && r->light == Light::Bad; });
 	}
 	// Run on every reading, whether or not this PC is on screen.
 	void evaluate() {
@@ -231,7 +243,7 @@ public:
 		if (job)
 			return;
 		output->clear();
-		job = setup::start(this, pc.address, false, control->isChecked(), [this](int code, const QString& said) {
+		job = setup::start(this, pc.address, control->isChecked() ? setup::AddWithControl : setup::Add, [this](int code, const QString& said) {
 			job = nullptr;
 			output->setText(code ? setup::explain(said) : QString());
 			if (!code) {

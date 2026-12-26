@@ -14,6 +14,7 @@ class Past : public Page {
 		double top;
 		Plot::Format format, tick;
 		int pressure = -1;
+		bool fans = false; // Headers without a fan are left out
 	};
 	struct Total {
 		std::shared_ptr<const Program> program;
@@ -71,6 +72,16 @@ class Past : public Page {
 		if (peak)
 			*peak = high;
 		return time > 0 ? sum / time : std::numeric_limits<double>::quiet_NaN();
+	}
+	// Whether a fan turned at any time that is still remembered
+	bool turned(const Ring& r) const {
+		for (int i = 0; i < r.size(); i++)
+			if (r.at(i) > 0)
+				return true;
+		return false;
+	}
+	static QString fanName(const PulseSensor& s) {
+		return QString::fromUtf8(s.label).replace("System Fan #", "System fan ").replace("Pump Fan", "Pump");
 	}
 	static QString clock(double t) {
 		return QDateTime::fromMSecsSinceEpoch(qint64(t * 1000)).toString("HH:mm:ss");
@@ -153,7 +164,7 @@ class Past : public Page {
 		QStringList parts;
 		for (const auto& s : m.series) {
 			double high, when = 0, average = mean(*s.ring, from, to, &high, &when);
-			if (std::isnan(average))
+			if (std::isnan(average) || (m.fans && !turned(*s.ring)))
 				continue;
 			parts << QString("%1 %2 average <b>%3</b>, peak <b>%4</b> %5")
 			             .arg(ui::swatch(s.color), s.name, m.format(average), m.format(high), ui::dim("at " + clock(when)));
@@ -172,11 +183,23 @@ class Past : public Page {
 			add(QString::fromUtf8(data.gpus[i].name), store.gpu[i].busy, " %", false);
 		add("CPU pressure", store.pressure[0], " %", false);
 		add("package", store.watts, " W", false);
-		add("highest CPU temperature", store.cpuTemp, " °C", true);
+		// How warm it got and how fast the fans ran, whatever the graph shows.
+		QStringList cooling;
+		auto both = [&](const QString& name, const Ring& r, const QString& unit) {
+			for (const auto& s : m.series)
+				if (s.ring == &r) // Described already
+					return;
+			double high, average = mean(r, from, to, &high);
+			if (!std::isnan(average))
+				cooling << ui::dim(name.toHtmlEscaped()) + QString(" %1, peak <b>%2</b>").arg(ui::num(average, 0), ui::fmt(high, unit, 0));
+		};
+		both("CPU", store.cpuTemp, " °C");
 		for (int i = 0; i < data.ngpu; i++)
-			if (i == std::max(0, m.gpu))
-				add("highest GPU temperature", store.gpu[i].temp, " °C", true);
-		summary = parts.join(" &nbsp; ") + "%1<br>" + more.join(" &nbsp;·&nbsp; ");
+			both(data.ngpu > 1 ? QString::fromUtf8(data.gpus[i].name) : QString("GPU"), store.gpu[i].temp, " °C");
+		for (int i = 0; i < data.nsensor && i < int(store.sensor.size()); i++)
+			if (data.sensors[i].kind == 'f' && turned(store.sensor[i]))
+				both(fanName(data.sensors[i]), store.sensor[i], " RPM");
+		summary = parts.join(" &nbsp; ") + "%1<br>" + more.join(" &nbsp;·&nbsp; ") + (cooling.isEmpty() ? QString() : "<br>" + cooling.join(" &nbsp;·&nbsp; "));
 
 		QString text;
 		if (m.pressure >= 0) { // Who waited, by share of the period.
@@ -211,6 +234,8 @@ class Past : public Page {
 		QString legend;
 		plot->series = current().series;
 		const Metric& m = current();
+		if (m.fans)
+			plot->series.erase(std::remove_if(plot->series.begin(), plot->series.end(), [this](const Plot::Series& s) { return !turned(*s.ring); }), plot->series.end());
 		const Total* t = nullptr;
 		for (const Total& r : rows)
 			if (!chosen.isEmpty() && key(r) == chosen)
@@ -325,6 +350,19 @@ public:
 				metrics.push_back({QString("%1 power").arg(g.name), {{&store.gpu[i].power, ui::blue, "GPU"}}, Gpu, i, Plot::Auto,
 				                   g.power_limit > 0 ? g.power_limit : 10, watts, {}});
 		}
+		const QColor colors[] = {ui::blue, ui::orange, ui::aqua, ui::yellow, ui::magenta, ui::green, ui::violet, ui::red};
+		Metric warm{"CPU and GPU temperature", {{&store.cpuTemp, ui::blue, "CPU"}}, Cpu, -1, Plot::Fixed, 100, celsius, {}};
+		for (int i = 0; i < data.ngpu; i++)
+			warm.series.push_back({&store.gpu[i].temp, colors[(i + 1) % 8], data.ngpu > 1 ? QString::fromUtf8(data.gpus[i].name) : QString("GPU")});
+		if (data.ngpu)
+			metrics.push_back(warm);
+		Metric fans{"Fan speeds", {}, Cpu, -1, Plot::Auto, 500, [](double v) { return ui::num(v, 0) + " RPM"; }, {}};
+		fans.fans = true;
+		for (int i = 0; i < data.nsensor && i < int(store.sensor.size()); i++)
+			if (data.sensors[i].kind == 'f')
+				fans.series.push_back({&store.sensor[i], colors[fans.series.size() % 8], fanName(data.sensors[i])});
+		if (!fans.series.empty())
+			metrics.push_back(fans);
 		for (const Metric& m : metrics)
 			metric->addItem(m.name);
 		metric->setMinimumWidth(230);
@@ -441,6 +479,9 @@ public:
 	// Test hook.
 	void selectRow(int r) {
 		table->selectRow(r);
+	}
+	void choose(const QString& name) {
+		metric->setCurrentText(name);
 	}
 	Plot* graph() {
 		return plot;
