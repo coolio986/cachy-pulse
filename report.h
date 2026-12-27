@@ -40,20 +40,70 @@ inline QPixmap lightMark(Light l, int size = 12) {
 // The recent course of one number of a report
 class Spark : public QWidget {
 	std::deque<std::pair<double, double>> points; // Seconds, value
+	double hover = -1;                            // Pointer x, negative when away
+
+	// The reading nearest to the pointer
+	int picked() const {
+		if (hover < 0 || points.size() < 2)
+			return -1;
+		const double from = points.front().first, at = from + std::clamp(hover / std::max(1, width()), 0., 1.) * std::max(1., points.back().first - from);
+		int best = 0;
+		for (int i = 1; i < int(points.size()); i++)
+			if (std::abs(points[i].first - at) < std::abs(points[best].first - at))
+				best = i;
+		return best;
+	}
+	void tell() {
+		const QString text = stats();
+		if (text.isEmpty())
+			return QToolTip::hideText();
+		QToolTip::showText(mapToGlobal(QPoint(int(hover), height())), text, this, {}, 60000);
+	}
 
 public:
-	double top = 0; // Zero scales to the highest value
+	double top = 0;                      // Zero scales to the highest value
+	std::function<QString(double)> name; // A value with its unit
 	Spark() {
 		setFixedHeight(34);
+		setMouseTracking(true);
+	}
+	// The reading under the pointer, and the range of all that are drawn
+	QString stats() const {
+		const int i = picked();
+		if (i < 0)
+			return {};
+		double low = points[0].second, high = low, sum = 0;
+		for (const auto& [t, v] : points) {
+			low = std::min(low, v);
+			high = std::max(high, v);
+			sum += v;
+		}
+		auto say = [this](double v) { return (name ? name(v) : QString::number(v)).toHtmlEscaped(); };
+		const double ago = std::max(0., pulse_now() - points[i].first);
+		return QString("<b>%1</b><br>%2, %3 ago<br><br>Last %4<br>Lowest %5<br>Average %6<br>Highest %7")
+		    .arg(say(points[i].second), QDateTime::currentDateTime().addMSecs(-qint64(ago * 1000)).toString("HH:mm:ss"), ui::span(ago),
+		         ui::span(points.back().first - points.front().first), say(low), say(sum / points.size()), say(high));
 	}
 	void add(double v) {
 		points.push_back({pulse_now(), v});
 		if (points.size() > 720)
 			points.pop_front();
 		update();
+		if (hover >= 0 && underMouse())
+			tell();
 	}
 
 protected:
+	void mouseMoveEvent(QMouseEvent* e) override {
+		hover = e->position().x();
+		update();
+		tell();
+	}
+	void leaveEvent(QEvent*) override {
+		hover = -1;
+		update();
+		QToolTip::hideText();
+	}
 	void paintEvent(QPaintEvent*) override {
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing);
@@ -78,6 +128,14 @@ protected:
 		p.fillPath(area, shade);
 		p.setPen(QPen(ui::blue, 1.5));
 		p.drawPolyline(line);
+		if (const int i = picked(); i >= 0) {
+			const double x = std::clamp(line[i].x(), 3., width() - 3.);
+			p.setPen(QPen(ui::ink2, 1));
+			p.drawLine(QPointF(x, 0), QPointF(x, height()));
+			p.setPen(Qt::NoPen);
+			p.setBrush(ui::ink);
+			p.drawEllipse(QPointF(x, line[i].y()), 3, 3);
+		}
 	}
 };
 
@@ -305,6 +363,7 @@ private:
 			m.value->setText(amount(x, text(v["unit"], 16)));
 			m.mark->setPixmap(l == Light::Warn || l == Light::Bad ? lightMark(l) : QPixmap());
 			m.spark->top = v["max"].toDouble();
+			m.spark->name = [unit = text(v["unit"], 16)](double x) { return amount(x, unit); };
 			if (!std::isnan(x))
 				m.spark->add(x);
 		}

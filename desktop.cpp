@@ -920,6 +920,29 @@ int main(int argc, char** argv) {
 		     if (settings.value("muted").toStringList().size() != 2 || bar->tabText(0).contains("▲") || bar->tabText(1).contains("▲"))
 			     qFatal("An ignored PC still has a mark");
 	     }},
+	    {-1, "35-spark", [&] {
+		     Spark s;
+		     s.resize(200, 34);
+		     s.name = [](double v) { return QString::number(v) + " tok/s"; };
+		     auto point = [&](double x) {
+			     QMouseEvent e(QEvent::MouseMove, QPointF(x, 10), QPointF(x, 10), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+			     QCoreApplication::sendEvent(&s, &e);
+			     return s.stats();
+		     };
+		     if (!point(5).isEmpty())
+			     qFatal("An empty graph has something to tell");
+		     s.add(10);
+		     QThread::msleep(60);
+		     s.add(40);
+		     const QString left = point(0), right = point(199);
+		     s.grab();
+		     if (!left.contains("<b>10 tok/s</b>") || !left.contains("Average 25 tok/s") || !left.contains("Highest 40 tok/s"))
+			     qFatal("Wrong values under the pointer: %s", qPrintable(left));
+		     QEvent away(QEvent::Leave);
+		     QCoreApplication::sendEvent(&s, &away);
+		     if (!s.stats().isEmpty() || right == left)
+			     qFatal("The graph does not follow the pointer");
+	     }},
 	    {-1, "36-nav-restored", [&] {
 		     nav->restore();
 		     for (int k = 0; k < 10; k++)
